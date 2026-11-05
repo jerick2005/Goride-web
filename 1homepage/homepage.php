@@ -23,8 +23,10 @@ $total_rides = 0;
 $total_spent = 0;
 $distance_traveled = 0;
 $average_rating = 5.00;
+$unread_notifications_count = 0;
+$recent_notifications = [];
 
-// IMPROVED AUTO-CANCEL SCHEDULED RIDES FUNCTIONALITY
+// IMPROVED AUTO-CANCEL SCHEDULED RIDES FUNCTIONALITY - CHANGED FROM 7 DAYS TO 24 HOURS
 try {
     $conn_auto_cancel = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
     $conn_auto_cancel->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -122,6 +124,150 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
     exit();
 }
 
+// Handle AJAX request for driver details
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'get_driver_details') {
+    header('Content-Type: application/json');
+    
+    try {
+        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
+        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        
+        $driver_id = $_POST['driver_id'] ?? '';
+        
+        if (!empty($driver_id)) {
+            // Get basic driver information first
+            $stmt = $conn->prepare("
+                SELECT 
+                    d.*,
+                    d.rating as driver_rating
+                FROM drivers d
+                WHERE d.driver_id = :driver_id
+            ");
+            $stmt->bindParam(':driver_id', $driver_id);
+            $stmt->execute();
+            $driver_data = $stmt->fetch(PDO::FETCH_ASSOC);
+            
+            if ($driver_data) {
+                // Get driver stats
+                $stats_stmt = $conn->prepare("
+                    SELECT 
+                        COUNT(rb.booking_id) as total_completed_rides,
+                        COALESCE(SUM(rb.fare_amount), 0) as total_earnings,
+                        COALESCE(AVG(rb.rating), 0) as avg_rating,
+                        COUNT(rb.rating) as total_ratings
+                    FROM ride_bookings rb
+                    WHERE rb.driver_id = :driver_id 
+                    AND rb.booking_status = 'completed'
+                ");
+                $stats_stmt->bindParam(':driver_id', $driver_id);
+                $stats_stmt->execute();
+                $driver_stats = $stats_stmt->fetch(PDO::FETCH_ASSOC);
+                
+                // Get driver's most recent reviews
+                $reviews_stmt = $conn->prepare("
+                    SELECT rb.*, p.fname as passenger_fname, p.lname as passenger_lname
+                    FROM ride_bookings rb
+                    JOIN passengers p ON rb.passenger_id = p.passenger_id
+                    WHERE rb.driver_id = :driver_id 
+                    AND rb.rating IS NOT NULL
+                    ORDER BY rb.created_at DESC
+                    LIMIT 5
+                ");
+                $reviews_stmt->bindParam(':driver_id', $driver_id);
+                $reviews_stmt->execute();
+                $reviews = $reviews_stmt->fetchAll(PDO::FETCH_ASSOC);
+                
+                // Get average response time
+                $response_stmt = $conn->prepare("
+                    SELECT 
+                        COALESCE(AVG(TIMESTAMPDIFF(MINUTE, rb.created_at, rb.accepted_at)), 0) as average_response_time
+                    FROM ride_bookings rb
+                    WHERE rb.driver_id = :driver_id 
+                    AND rb.accepted_at IS NOT NULL
+                ");
+                $response_stmt->bindParam(':driver_id', $driver_id);
+                $response_stmt->execute();
+                $response_time = $response_stmt->fetch(PDO::FETCH_ASSOC);
+                
+                // Format the response
+                $response = [
+                    'success' => true,
+                    'driver' => [
+                        'driver_id' => $driver_data['driver_id'],
+                        'full_name' => $driver_data['fname'] . ' ' . $driver_data['lname'],
+                        'fname' => $driver_data['fname'],
+                        'lname' => $driver_data['lname'],
+                        'email' => $driver_data['email'],
+                        'phone' => $driver_data['phone'] ?: 'Not provided',
+                        'license_number' => $driver_data['license_number'] ?: 'Not provided',
+                        'vehicle_type' => $driver_data['vehicle_type'] ?: 'Not specified',
+                        'vehicle_plate' => $driver_data['vehicle_plate'] ?: 'Not provided',
+                        'profile_picture' => $driver_data['profile_picture'],
+                        'rating' => number_format($driver_data['driver_rating'], 1),
+                        'total_rides' => $driver_stats['total_completed_rides'] ?? 0,
+                        'total_earnings' => number_format($driver_stats['total_earnings'] ?? 0, 2),
+                        'avg_rating' => number_format($driver_stats['avg_rating'] ?? 0, 1),
+                        'total_ratings' => $driver_stats['total_ratings'] ?? 0,
+                        'joined_date' => date('M Y', strtotime($driver_data['created_at'])),
+                        'online_status' => $driver_data['online_status'] ? 'Online' : 'Offline',
+                        'response_time' => $response_time['average_response_time'] ? round($response_time['average_response_time']) . ' mins' : 'N/A'
+                    ],
+                    'reviews' => $reviews
+                ];
+                
+                echo json_encode($response);
+            } else {
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Driver not found'
+                ]);
+            }
+        } else {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Driver ID is required'
+            ]);
+        }
+    } catch (PDOException $e) {
+        error_log("Driver profile AJAX error: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error: ' . $e->getMessage()
+        ]);
+    }
+    exit();
+}
+
+// Handle notification actions
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    try {
+        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
+        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        
+        if (isset($_POST['mark_all_read_notifications'])) {
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+        }
+        
+        if (isset($_POST['mark_as_read_notification'])) {
+            $notification_id = $_POST['notification_id'];
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
+            $stmt->bindParam(':id', $notification_id);
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+        }
+        
+        if (isset($_POST['clear_all_notifications'])) {
+            $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+        }
+    } catch (PDOException $e) {
+        error_log("Notification action error: " . $e->getMessage());
+    }
+}
+
 try {
     $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
     $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -169,6 +315,29 @@ try {
     $stmt->execute();
     $pending_requests = $stmt->fetch(PDO::FETCH_ASSOC)['pending_requests'];
     
+    // Get unread notifications count
+    $stmt = $conn->prepare("
+        SELECT COUNT(*) as count 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        AND is_read = 0
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
+    
+    // Get recent notifications
+    $stmt = $conn->prepare("
+        SELECT * 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        ORDER BY created_at DESC 
+        LIMIT 10
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
     // Handle ride request form submission
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['request_ride'])) {
         $driver_id = $_POST['driver_id'];
@@ -193,10 +362,10 @@ try {
                     $error = "Scheduled rides must be at least 30 minutes in the future.";
                 }
                 
-                // Check if scheduled time is not more than 7 days in the future
-                $max_scheduled_time = (new DateTime())->modify('+7 days');
+                // CHANGED: Check if scheduled time is not more than 24 hours in the future (was 7 days)
+                $max_scheduled_time = (new DateTime())->modify('+24 hours'); // Changed from +7 days
                 if ($scheduled_datetime > $max_scheduled_time) {
-                    $error = "Scheduled rides cannot be more than 7 days in advance.";
+                    $error = "Scheduled rides cannot be more than 24 hours in advance."; // Updated error message
                 }
             }
             
@@ -224,14 +393,14 @@ try {
                         $scheduled_expiry = $scheduled_datetime->format('Y-m-d H:i:s');
                     }
                     
-                    // Insert ride booking
+                    // FIX: Insert ride booking WITHOUT driver_id initially
+                    // The driver will be assigned when they accept the ride
                     $stmt = $conn->prepare("
-                        INSERT INTO ride_bookings (passenger_id, driver_id, pickup_location, dropoff_location, fare_amount, payment_method, booking_status, payment_status, is_scheduled, scheduled_time, scheduled_expiry, created_at)
-                        VALUES (:passenger_id, :driver_id, :pickup_location, :dropoff_location, :fare_amount, :payment_method, 'pending', 'pending', :is_scheduled, :scheduled_time, :scheduled_expiry, NOW())
+                        INSERT INTO ride_bookings (passenger_id, pickup_location, dropoff_location, fare_amount, payment_method, booking_status, payment_status, is_scheduled, scheduled_time, scheduled_expiry, created_at)
+                        VALUES (:passenger_id, :pickup_location, :dropoff_location, :fare_amount, :payment_method, 'pending', 'pending', :is_scheduled, :scheduled_time, :scheduled_expiry, NOW())
                     ");
                     
                     $stmt->bindParam(':passenger_id', $passenger_id);
-                    $stmt->bindParam(':driver_id', $driver_id);
                     $stmt->bindParam(':pickup_location', $pickup_location);
                     $stmt->bindParam(':dropoff_location', $dropoff_location);
                     $stmt->bindParam(':fare_amount', $fare_amount);
@@ -242,6 +411,17 @@ try {
                     
                     if ($stmt->execute()) {
                         $booking_id = $conn->lastInsertId();
+                        
+                        // Store the selected driver ID in a separate table for tracking
+                        // This allows us to notify the specific driver without assigning the ride yet
+                        $stmt = $conn->prepare("
+                            INSERT INTO ride_invitations (booking_id, driver_id, passenger_id, status, created_at)
+                            VALUES (:booking_id, :driver_id, :passenger_id, 'sent', NOW())
+                        ");
+                        $stmt->bindParam(':booking_id', $booking_id);
+                        $stmt->bindParam(':driver_id', $driver_id);
+                        $stmt->bindParam(':passenger_id', $passenger_id);
+                        $stmt->execute();
                         
                         if ($is_scheduled && $scheduled_time) {
                             $_SESSION['success'] = "Ride scheduled successfully! Your driver will be notified 15 minutes before the scheduled time.";
@@ -313,6 +493,14 @@ function getDriverAvatar($driver, $size = 'small') {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
+            
+            /* Dark mode variables */
+            --bg-dark: #0f1419;
+            --bg-card-dark: #1e2328;
+            --bg-sidebar-dark: #151a21;
+            --text-dark-mode: #e4e6ea;
+            --text-muted-dark: #a0a4a8;
+            --border-dark: #2a2f35;
         }
         
         * {
@@ -327,27 +515,181 @@ function getDriverAvatar($driver, $size = 'small') {
             display: flex;
             min-height: 100vh;
             color: var(--text-dark);
+            transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Dark Mode Styles */
+        body.dark-mode {
+            background-color: var(--bg-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .main-content {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .stat-card {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .stat-info h3 {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .stat-info p {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .card {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .card-header {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border-bottom: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .driver-item {
+            border-bottom: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .driver-item:hover {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .driver-details h5 {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .driver-details p {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .form-control {
+            background-color: var(--bg-dark);
+            border-color: var(--border-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .form-control:focus {
+            background-color: var(--bg-dark);
+            border-color: var(--primary);
+            color: var(--text-dark-mode);
+            box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
+        }
+        
+        body.dark-mode .text-muted {
+            color: var(--text-muted-dark) !important;
+        }
+        
+        body.dark-mode .alert-success {
+            background-color: #0d3b1e;
+            color: #4ade80;
+            border: 1px solid #14532d;
+        }
+        
+        body.dark-mode .alert-danger {
+            background-color: #431318;
+            color: #f87171;
+            border: 1px solid #7f1d1d;
+        }
+        
+        body.dark-mode .alert-warning {
+            background-color: #3d2e0d;
+            color: #fbbf24;
+            border: 1px solid #713f12;
+        }
+        
+        body.dark-mode .alert-info {
+            background-color: #0d2538;
+            color: #60a5fa;
+            border: 1px solid #1e3a5f;
+        }
+        
+        body.dark-mode .btn-cancel {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .btn-cancel:hover {
+            background-color: var(--border-dark);
+        }
+        
+        body.dark-mode .btn-secondary {
+            background-color: var(--bg-card-dark);
+            border-color: var(--border-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .btn-secondary:hover {
+            background-color: var(--border-dark);
+            border-color: var(--border-dark);
+        }
+        
+        body.dark-mode .modal-content {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .modal-header {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .modal-footer {
+            border-top-color: var(--border-dark);
+        }
+        
+        body.dark-mode .sidebar {
+            background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
+        }
+        
+        body.dark-mode .driver-info-card {
+            background-color: var(--bg-dark);
+            border-left: 4px solid var(--primary);
+        }
+        
+        body.dark-mode .schedule-section {
+            background-color: var(--bg-dark);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .fare-display {
+            background-color: rgba(66, 133, 244, 0.2);
+            color: var(--primary-light);
+        }
+        
+        body.dark-mode .schedule-note {
+            background-color: rgba(255, 159, 67, 0.2);
+            border-left: 4px solid var(--secondary);
+            color: var(--text-muted-dark);
+        }
+        
+        /* FIXED: Non-scrollable Sidebar Styles */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
             height: 100vh;
             position: fixed;
-            overflow-y: auto;
-            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
-            z-index: 1000;
-            transition: var(--transition);
             display: flex;
             flex-direction: column;
+            z-index: 1000;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+            overflow: hidden; /* Prevents scrolling */
         }
         
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .sidebar-header h2 {
@@ -366,6 +708,7 @@ function getDriverAvatar($driver, $size = 'small') {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .user-avatar {
@@ -404,14 +747,16 @@ function getDriverAvatar($driver, $size = 'small') {
         }
         
         .sidebar-nav {
-            padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
+            overflow: hidden; /* Prevents scrolling */
         }
         
         .nav-main {
             flex: 1;
+            overflow-y: auto; /* Allow scrolling only in nav area if needed */
+            min-height: 0; /* Important for flex scrolling */
         }
         
         .nav-item {
@@ -447,11 +792,278 @@ function getDriverAvatar($driver, $size = 'small') {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
+            flex-shrink: 0;
         }
         
         .sidebar-footer {
             padding: 20px;
             width: 100%;
+            flex-shrink: 0; /* Prevent shrinking */
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            margin-top: auto;
+        }
+        
+        /* Notification Button Styles */
+        .notification-btn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            color: var(--primary);
+            cursor: pointer;
+            transition: var(--transition);
+            z-index: 100;
+        }
+        
+        .notification-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .notification-badge {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            background: #dc3545;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        body.dark-mode .notification-btn {
+            background: var(--bg-card-dark);
+            color: var(--primary-light);
+        }
+        
+        body.dark-mode .notification-badge {
+            background: #ef4444;
+        }
+        
+        /* Notification Panel Styles */
+        .notification-panel {
+            position: absolute;
+            top: 90px;
+            right: 30px;
+            width: 400px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            max-height: 500px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+        }
+        
+        body.dark-mode .notification-panel {
+            background: var(--bg-card-dark);
+            border-color: var(--border-dark);
+        }
+        
+        .notification-panel.active {
+            display: flex;
+        }
+        
+        .notification-header {
+            padding: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        body.dark-mode .notification-header {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        .notification-header h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .notification-action-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .notification-action-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+        
+        .notification-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 350px;
+        }
+        
+        .notification-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            gap: 12px;
+            transition: background 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        
+        body.dark-mode .notification-item {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        .notification-item:hover {
+            background: #f8fafc;
+        }
+        
+        body.dark-mode .notification-item:hover {
+            background: var(--bg-dark);
+        }
+        
+        .notification-item.unread {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        body.dark-mode .notification-item.unread {
+            background: rgba(59, 130, 246, 0.1);
+        }
+        
+        .notification-item.unread::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: var(--primary);
+        }
+        
+        .notification-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
+        .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+        
+        body.dark-mode .notification-icon.info { background: rgba(59, 130, 246, 0.25); }
+        body.dark-mode .notification-icon.success { background: rgba(16, 185, 129, 0.25); }
+        body.dark-mode .notification-icon.warning { background: rgba(245, 158, 11, 0.25); }
+        body.dark-mode .notification-icon.danger { background: rgba(239, 68, 68, 0.25); }
+        
+        .notification-content {
+            flex: 1;
+        }
+        
+        .notification-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+        
+        body.dark-mode .notification-title {
+            color: var(--text-dark-mode);
+        }
+        
+        .notification-message {
+            color: var(--gray);
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        
+        body.dark-mode .notification-message {
+            color: var(--text-muted-dark);
+        }
+        
+        .notification-time {
+            font-size: 11px;
+            color: var(--gray);
+            margin-top: 4px;
+        }
+        
+        body.dark-mode .notification-time {
+            color: var(--text-muted-dark);
+        }
+        
+        .notification-footer {
+            padding: 15px 20px;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        
+        body.dark-mode .notification-footer {
+            border-top-color: var(--border-dark);
+        }
+        
+        .view-all-btn {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .view-all-btn:hover {
+            color: var(--primary-dark);
+        }
+        
+        .no-notifications {
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--gray);
+        }
+        
+        body.dark-mode .no-notifications {
+            color: var(--text-muted-dark);
+        }
+        
+        .no-notifications i {
+            font-size: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+        
+        body.dark-mode .no-notifications i {
+            color: var(--border-dark);
         }
         
         /* Main Content */
@@ -460,6 +1072,7 @@ function getDriverAvatar($driver, $size = 'small') {
             width: calc(100% - var(--sidebar-width));
             padding: 30px;
             transition: var(--transition);
+            min-height: 100vh;
         }
         
         /* Enhanced Page Header */
@@ -632,6 +1245,13 @@ function getDriverAvatar($driver, $size = 'small') {
             margin-right: 15px;
             overflow: hidden;
             flex-shrink: 0;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .driver-avatar-small:hover {
+            transform: scale(1.05);
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
         }
         
         .driver-avatar-small img {
@@ -642,12 +1262,18 @@ function getDriverAvatar($driver, $size = 'small') {
         
         .driver-details {
             flex: 1;
+            cursor: pointer;
+        }
+        
+        .driver-details:hover h5 {
+            color: var(--primary);
         }
         
         .driver-details h5 {
             font-weight: 600;
             margin-bottom: 5px;
             color: var(--dark);
+            transition: color 0.2s ease;
         }
         
         .driver-details p {
@@ -717,6 +1343,10 @@ function getDriverAvatar($driver, $size = 'small') {
             font-weight: 500;
             color: var(--dark);
             margin-bottom: 8px;
+        }
+        
+        body.dark-mode .request-ride-modal .form-label {
+            color: var(--text-dark-mode);
         }
         
         .request-ride-modal .form-control {
@@ -843,6 +1473,448 @@ function getDriverAvatar($driver, $size = 'small') {
             color: var(--text-light);
         }
         
+        /* Enhanced Driver Profile Modal Styles */
+        .driver-profile-modal .modal-content {
+            border-radius: var(--card-radius);
+            overflow: hidden;
+            max-width: 900px;
+            border: none;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        }
+        
+        .driver-profile-modal .modal-header {
+            background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+            padding: 25px 30px;
+            border-bottom: none;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .driver-profile-modal .modal-header::after {
+            content: "";
+            position: absolute;
+            bottom: -50px;
+            right: -50px;
+            width: 150px;
+            height: 150px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+        }
+        
+        .driver-profile-modal .modal-header .btn-close {
+            filter: invert(1);
+            opacity: 0.8;
+        }
+        
+        .driver-profile-modal .modal-header .btn-close:hover {
+            opacity: 1;
+        }
+        
+        .driver-profile-modal .modal-body {
+            padding: 0;
+            max-height: 80vh;
+            overflow-y: auto;
+            background: #fff;
+        }
+        
+        body.dark-mode .driver-profile-modal .modal-body {
+            background: var(--bg-card-dark);
+        }
+        
+        .driver-profile-container {
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .driver-profile-header {
+            background: linear-gradient(120deg, #f8f9fa 0%, #e9ecef 100%);
+            padding: 40px;
+            display: flex;
+            align-items: center;
+            border-bottom: 1px solid #dee2e6;
+            position: relative;
+        }
+        
+        body.dark-mode .driver-profile-header {
+            background: linear-gradient(120deg, var(--bg-card-dark) 0%, var(--bg-dark) 100%);
+            border-bottom-color: var(--border-dark);
+        }
+        
+        .driver-profile-avatar {
+            width: 140px;
+            height: 140px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 3.5rem;
+            font-weight: bold;
+            margin-right: 35px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            overflow: hidden;
+            border: 5px solid white;
+        }
+        
+        body.dark-mode .driver-profile-avatar {
+            border-color: var(--bg-card-dark);
+        }
+        
+        .driver-profile-avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        
+        .driver-profile-info {
+            flex: 1;
+        }
+        
+        .driver-profile-info h3 {
+            font-size: 2.2rem;
+            font-weight: 800;
+            margin-bottom: 8px;
+            color: var(--dark);
+            letter-spacing: -0.5px;
+        }
+        
+        body.dark-mode .driver-profile-info h3 {
+            color: var(--text-dark-mode);
+        }
+        
+        .driver-profile-info .driver-tagline {
+            color: var(--text-light);
+            font-size: 1.1rem;
+            margin-bottom: 20px;
+            font-weight: 500;
+        }
+        
+        body.dark-mode .driver-profile-info .driver-tagline {
+            color: var(--text-muted-dark);
+        }
+        
+        .driver-status-badge {
+            display: inline-block;
+            padding: 6px 15px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            margin-bottom: 15px;
+        }
+        
+        .status-online {
+            background-color: rgba(46, 204, 113, 0.2);
+            color: #27ae60;
+        }
+        
+        .status-offline {
+            background-color: rgba(189, 195, 199, 0.2);
+            color: #7f8c8d;
+        }
+        
+        .driver-profile-stats {
+            display: flex;
+            gap: 20px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+        
+        .driver-stat {
+            text-align: center;
+            padding: 15px 20px;
+            background: white;
+            border-radius: var(--card-radius);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
+            min-width: 120px;
+            transition: all 0.3s ease;
+        }
+        
+        .driver-stat:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
+        }
+        
+        body.dark-mode .driver-stat {
+            background: var(--bg-card-dark);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+        }
+        
+        body.dark-mode .driver-stat:hover {
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+        }
+        
+        .driver-stat-value {
+            font-size: 2rem;
+            font-weight: 800;
+            color: var(--primary);
+            margin-bottom: 5px;
+            line-height: 1;
+        }
+        
+        .driver-stat-label {
+            font-size: 0.9rem;
+            color: var(--text-light);
+            font-weight: 500;
+        }
+        
+        body.dark-mode .driver-stat-label {
+            color: var(--text-muted-dark);
+        }
+        
+        .driver-profile-content {
+            display: flex;
+            padding: 40px;
+            gap: 40px;
+        }
+        
+        .driver-info-section {
+            flex: 1;
+        }
+        
+        .driver-reviews-section {
+            flex: 1;
+            max-width: 400px;
+        }
+        
+        .info-card {
+            background: white;
+            border-radius: var(--card-radius);
+            padding: 25px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
+            margin-bottom: 25px;
+            border: none;
+            transition: all 0.3s ease;
+        }
+        
+        .info-card:hover {
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        }
+        
+        body.dark-mode .info-card {
+            background: var(--bg-card-dark);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+        }
+        
+        body.dark-mode .info-card:hover {
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+        }
+        
+        .info-card h4 {
+            font-weight: 700;
+            margin-bottom: 20px;
+            color: var(--dark);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 1.2rem;
+            padding-bottom: 15px;
+            border-bottom: 2px solid rgba(66, 133, 244, 0.2);
+        }
+        
+        body.dark-mode .info-card h4 {
+            color: var(--text-dark-mode);
+            border-bottom-color: rgba(66, 133, 244, 0.3);
+        }
+        
+        .info-card h4 i {
+            color: var(--primary);
+            font-size: 1.3rem;
+        }
+        
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        
+        .info-item {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        
+        .info-label {
+            font-size: 0.85rem;
+            color: var(--text-light);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        body.dark-mode .info-label {
+            color: var(--text-muted-dark);
+        }
+        
+        .info-value {
+            font-weight: 600;
+            color: var(--dark);
+            font-size: 1.05rem;
+        }
+        
+        body.dark-mode .info-value {
+            color: var(--text-dark-mode);
+        }
+        
+        .reviews-list {
+            max-height: 400px;
+            overflow-y: auto;
+            padding-right: 10px;
+        }
+        
+        .reviews-list::-webkit-scrollbar {
+            width: 6px;
+        }
+        
+        .reviews-list::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 10px;
+        }
+        
+        .reviews-list::-webkit-scrollbar-thumb {
+            background: var(--primary-light);
+            border-radius: 10px;
+        }
+        
+        .reviews-list::-webkit-scrollbar-thumb:hover {
+            background: var(--primary);
+        }
+        
+        .review-item {
+            background: white;
+            border-radius: var(--card-radius);
+            padding: 20px;
+            margin-bottom: 15px;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.05);
+            border-left: 4px solid var(--primary);
+            transition: all 0.3s ease;
+        }
+        
+        .review-item:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        body.dark-mode .review-item {
+            background: var(--bg-card-dark);
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+        }
+        
+        body.dark-mode .review-item:hover {
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+        }
+        
+        .review-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        
+        .review-avatar {
+            width: 45px;
+            height: 45px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            margin-right: 15px;
+            font-size: 1rem;
+            flex-shrink: 0;
+        }
+        
+        .reviewer-info {
+            flex: 1;
+        }
+        
+        .reviewer-name {
+            font-weight: 700;
+            color: var(--dark);
+            font-size: 1.05rem;
+        }
+        
+        body.dark-mode .reviewer-name {
+            color: var(--text-dark-mode);
+        }
+        
+        .review-date {
+            font-size: 0.8rem;
+            color: var(--text-light);
+            margin-top: 3px;
+        }
+        
+        body.dark-mode .review-date {
+            color: var(--text-muted-dark);
+        }
+        
+        .review-rating {
+            color: #ffc107;
+            font-size: 1rem;
+        }
+        
+        .review-comment {
+            color: var(--text-dark);
+            font-size: 0.95rem;
+            line-height: 1.6;
+            font-style: italic;
+        }
+        
+        body.dark-mode .review-comment {
+            color: var(--text-dark-mode);
+        }
+        
+        .no-reviews {
+            text-align: center;
+            padding: 50px 20px;
+            color: var(--text-light);
+        }
+        
+        body.dark-mode .no-reviews {
+            color: var(--text-muted-dark);
+        }
+        
+        .no-reviews i {
+            font-size: 3.5rem;
+            margin-bottom: 20px;
+            color: #dee2e6;
+            opacity: 0.5;
+        }
+        
+        body.dark-mode .no-reviews i {
+            color: var(--border-dark);
+        }
+        
+        .no-reviews p {
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+        }
+        
+        .view-profile-btn {
+            background: transparent;
+            border: 1px solid var(--primary);
+            color: var(--primary);
+            padding: 6px 15px;
+            border-radius: var(--element-radius);
+            font-size: 0.85rem;
+            cursor: pointer;
+            transition: var(--transition);
+            margin-left: 10px;
+        }
+        
+        .view-profile-btn:hover {
+            background: var(--primary);
+            color: white;
+        }
+        
+        .driver-profile-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        
         @keyframes fadeIn {
             from { opacity: 0; transform: translateY(-10px); }
             to { opacity: 1; transform: translateY(0); }
@@ -893,6 +1965,19 @@ function getDriverAvatar($driver, $size = 'small') {
             background-color: var(--primary-dark);
         }
         
+        .driver-actions {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        
+        .profile-hint {
+            font-size: 0.8rem;
+            color: var(--text-light);
+            margin-top: 5px;
+            font-style: italic;
+        }
+        
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
@@ -931,6 +2016,62 @@ function getDriverAvatar($driver, $size = 'small') {
             
             #sidebarToggle:hover {
                 background: var(--primary-dark);
+            }
+            
+            .driver-profile-content {
+                flex-direction: column;
+            }
+            
+            .driver-reviews-section {
+                max-width: 100%;
+            }
+            
+            .driver-profile-header {
+                flex-direction: column;
+                text-align: center;
+                padding: 30px 20px;
+            }
+            
+            .driver-profile-avatar {
+                margin-right: 0;
+                margin-bottom: 25px;
+                width: 120px;
+                height: 120px;
+                font-size: 2.5rem;
+            }
+            
+            .driver-profile-stats {
+                justify-content: center;
+                flex-wrap: wrap;
+            }
+            
+            .driver-stat {
+                min-width: 100px;
+                padding: 12px 15px;
+            }
+            
+            .driver-stat-value {
+                font-size: 1.7rem;
+            }
+            
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .driver-actions {
+                flex-direction: column;
+                width: 100%;
+            }
+            
+            .driver-actions .btn {
+                width: 100%;
+                text-align: center;
+            }
+            
+            /* Notification panel responsive */
+            .notification-panel {
+                width: 350px;
+                right: 20px;
             }
         }
         
@@ -974,12 +2115,41 @@ function getDriverAvatar($driver, $size = 'small') {
             }
             
             .driver-actions {
-                margin-top: 10px;
-                align-self: flex-end;
+                margin-top: 15px;
+                width: 100%;
+                align-items: stretch;
+            }
+            
+            .driver-actions .btn {
+                width: 100%;
             }
             
             .driver-contact-info {
                 grid-template-columns: 1fr;
+            }
+            
+            .driver-profile-modal .modal-dialog {
+                margin: 10px;
+            }
+            
+            .driver-profile-content {
+                padding: 20px;
+            }
+            
+            .driver-profile-header {
+                padding: 30px 20px;
+            }
+            
+            /* Notification panel responsive */
+            .notification-panel {
+                width: 300px;
+                right: 10px;
+                top: 80px;
+            }
+            
+            .notification-btn {
+                top: 20px;
+                right: 20px;
             }
         }
     </style>
@@ -1007,12 +2177,12 @@ function getDriverAvatar($driver, $size = 'small') {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="../1homepage/homepage.php" class="nav-link active">
+                    <a href="homepage.php" class="nav-link active">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="Map.php" class="nav-link ">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
@@ -1026,8 +2196,13 @@ function getDriverAvatar($driver, $size = 'small') {
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
+                <div class="nav-item">
+                    <a href="Report.php" class="nav-link">
+                        <i class="fas fa-flag"></i> Report Driver
+                    </a>
+                </div>
             </div>
-            
+        
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
@@ -1057,6 +2232,100 @@ function getDriverAvatar($driver, $size = 'small') {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
+        
+        <!-- Notification Button -->
+        <div class="notification-btn" id="notificationBtn">
+            <i class="fas fa-bell"></i>
+            <?php if ($unread_notifications_count > 0): ?>
+                <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
+            <?php endif; ?>
+        </div>
+        
+        <!-- Notification Panel -->
+        <div class="notification-panel" id="notificationPanel">
+            <div class="notification-header">
+                <h3>Notifications</h3>
+                <div class="notification-actions">
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="mark_all_read_notifications" class="notification-action-btn" title="Mark all as read">
+                            <i class="fas fa-check-double"></i>
+                        </button>
+                    </form>
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="clear_all_notifications" class="notification-action-btn" title="Clear all" onclick="return confirm('Are you sure you want to clear all notifications?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="notification-list">
+                <?php if (count($recent_notifications) > 0): ?>
+                    <?php foreach ($recent_notifications as $notification): ?>
+                        <div class="notification-item <?php echo $notification['is_read'] == 0 ? 'unread' : ''; ?>">
+                            <div class="notification-icon <?php echo $notification['type']; ?>">
+                                <?php 
+                                switch($notification['type']) {
+                                    case 'success':
+                                        echo '<i class="fas fa-check-circle"></i>';
+                                        break;
+                                    case 'warning':
+                                        echo '<i class="fas fa-exclamation-triangle"></i>';
+                                        break;
+                                    case 'danger':
+                                        echo '<i class="fas fa-exclamation-circle"></i>';
+                                        break;
+                                    default:
+                                        echo '<i class="fas fa-info-circle"></i>';
+                                }
+                                ?>
+                            </div>
+                            <div class="notification-content">
+                                <div class="notification-title"><?php echo htmlspecialchars($notification['title']); ?></div>
+                                <div class="notification-message"><?php echo htmlspecialchars($notification['message']); ?></div>
+                                <div class="notification-time">
+                                    <?php 
+                                    $time_ago = '';
+                                    $created = strtotime($notification['created_at']);
+                                    $now = time();
+                                    $diff = $now - $created;
+                                    
+                                    if ($diff < 60) {
+                                        $time_ago = 'Just now';
+                                    } elseif ($diff < 3600) {
+                                        $time_ago = floor($diff / 60) . ' min ago';
+                                    } elseif ($diff < 86400) {
+                                        $time_ago = floor($diff / 3600) . ' hour ago';
+                                    } else {
+                                        $time_ago = floor($diff / 86400) . ' day ago';
+                                    }
+                                    echo $time_ago;
+                                    ?>
+                                </div>
+                            </div>
+                            <?php if ($notification['is_read'] == 0): ?>
+                                <form method="POST" style="display: inline;">
+                                    <input type="hidden" name="notification_id" value="<?php echo $notification['id']; ?>">
+                                    <button type="submit" name="mark_as_read_notification" class="notification-action-btn" title="Mark as read">
+                                        <i class="fas fa-circle" style="font-size: 8px; color: var(--primary);"></i>
+                                    </button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div class="no-notifications">
+                        <i class="fas fa-bell-slash"></i>
+                        <h3>No Notifications</h3>
+                        <p>You're all caught up!</p>
+                    </div>
+                <?php endif; ?>
+            </div>
+            
+            <div class="notification-footer">
+                <a href="#" class="view-all-btn">View All Notifications</a>
+            </div>
+        </div>
         
         <!-- Enhanced Page Header -->
         <div class="page-header">
@@ -1116,7 +2385,10 @@ function getDriverAvatar($driver, $size = 'small') {
             <div class="col-lg-12">
                 <div class="card">
                     <div class="card-header">
-                        Available Drivers
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span>Available Drivers</span>
+                            
+                        </div>
                     </div>
                     <div class="card-body">
                         <?php if ($pending_requests > 0): ?>
@@ -1132,14 +2404,42 @@ function getDriverAvatar($driver, $size = 'small') {
                         <?php if (count($drivers) > 0): ?>
                             <?php foreach ($drivers as $driver): ?>
                                 <div class="driver-item">
-                                    <?php echo getDriverAvatar($driver, 'small'); ?>
-                                    <div class="driver-details">
+                                    <!-- Clickable Avatar for Profile View -->
+                                    <div class="driver-avatar-small view-driver-profile-btn" 
+                                         data-driver-id="<?php echo $driver['driver_id']; ?>"
+                                         data-driver-name="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>"
+                                         data-driver-phone="<?php echo !empty($driver['phone']) ? htmlspecialchars($driver['phone']) : 'Not provided'; ?>"
+                                         data-driver-email="<?php echo htmlspecialchars($driver['email']); ?>"
+                                         data-driver-vehicle="<?php echo htmlspecialchars($driver['vehicle_type'] . ' (' . $driver['vehicle_plate'] . ')'); ?>"
+                                         data-driver-rating="<?php echo $driver['rating']; ?>"
+                                         data-driver-rides="<?php echo $driver['total_rides']; ?>"
+                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? htmlspecialchars($driver['profile_picture']) : ''; ?>"
+                                         data-driver-initials="<?php echo getInitials($driver['fname'], $driver['lname']); ?>">
+                                        <?php if (!empty($driver['profile_picture'])): ?>
+                                            <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>">
+                                        <?php else: ?>
+                                            <span><?php echo getInitials($driver['fname'], $driver['lname']); ?></span>
+                                        <?php endif; ?>
+                                    </div>
+                                    
+                                    <!-- Clickable Driver Details for Profile View -->
+                                    <div class="driver-details view-driver-profile-btn"
+                                         data-driver-id="<?php echo $driver['driver_id']; ?>"
+                                         data-driver-name="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>"
+                                         data-driver-phone="<?php echo !empty($driver['phone']) ? htmlspecialchars($driver['phone']) : 'Not provided'; ?>"
+                                         data-driver-email="<?php echo htmlspecialchars($driver['email']); ?>"
+                                         data-driver-vehicle="<?php echo htmlspecialchars($driver['vehicle_type'] . ' (' . $driver['vehicle_plate'] . ')'); ?>"
+                                         data-driver-rating="<?php echo $driver['rating']; ?>"
+                                         data-driver-rides="<?php echo $driver['total_rides']; ?>"
+                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? htmlspecialchars($driver['profile_picture']) : ''; ?>"
+                                         data-driver-initials="<?php echo getInitials($driver['fname'], $driver['lname']); ?>">
                                         <h5><?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?></h5>
                                         <p>
                                             <i class="fas fa-motorcycle me-2"></i><?php echo htmlspecialchars($driver['vehicle_type']); ?> • 
                                             <i class="fas fa-tag me-2"></i><?php echo htmlspecialchars($driver['vehicle_plate']); ?> • 
                                             <i class="fas fa-star text-warning me-2"></i><?php echo $driver['rating']; ?>
                                         </p>
+                                        <div class="profile-hint">Click to view full profile</div>
                                     </div>
                                     <div class="driver-actions">
                                         <?php if ($pending_requests > 0): ?>
@@ -1281,7 +2581,8 @@ function getDriverAvatar($driver, $size = 'small') {
                                 </div>
                                 <div class="schedule-note">
                                     <i class="fas fa-info-circle me-2"></i>
-                                    Scheduled rides must be at least 30 minutes in the future and within 7 days. Your ride will be automatically cancelled if there's no response within 15 minutes of the scheduled time.
+                                    <!-- CHANGED: Updated message from 7 days to 24 hours -->
+                                    Scheduled rides must be at least 30 minutes in the future and within 24 hours. Your ride will be automatically cancelled if there's no response within 15 minutes of the scheduled time.
                                 </div>
                             </div>
                         </div>
@@ -1296,6 +2597,81 @@ function getDriverAvatar($driver, $size = 'small') {
                         <button type="submit" class="btn btn-logout">Request Ride</button>
                     </div>
                 </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Enhanced Driver Profile Modal -->
+    <div class="modal fade driver-profile-modal" id="driverProfileModal" tabindex="-1" aria-labelledby="driverProfileModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="driverProfileModalLabel">Driver Profile</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="driver-profile-container">
+                        <!-- Header section will be populated by JavaScript -->
+                        <div class="driver-profile-header" id="driverProfileHeader">
+                            <div class="driver-profile-avatar" id="driverProfileAvatar">
+                                <span>DR</span>
+                            </div>
+                            <div class="driver-profile-info">
+                                <h3 id="driverProfileName">Driver Name</h3>
+                                <div class="driver-status-badge status-online" id="driverStatusBadge">Online</div>
+                                <p class="driver-tagline" id="driverTagline">Safe and reliable driver</p>
+                                <div class="driver-profile-stats" id="driverProfileStats">
+                                    <!-- Stats will be populated by JavaScript -->
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Content section -->
+                        <div class="driver-profile-content">
+                            <!-- Left column: Driver Information -->
+                            <div class="driver-info-section">
+                                <div class="info-card">
+                                    <h4><i class="fas fa-user-circle"></i> Personal Information</h4>
+                                    <div class="info-grid" id="personalInfoGrid">
+                                        <!-- Personal info will be populated by JavaScript -->
+                                    </div>
+                                </div>
+                                
+                                <div class="info-card">
+                                    <h4><i class="fas fa-car"></i> Vehicle Information</h4>
+                                    <div class="info-grid" id="vehicleInfoGrid">
+                                        <!-- Vehicle info will be populated by JavaScript -->
+                                    </div>
+                                </div>
+                                
+                                <div class="info-card">
+                                    <h4><i class="fas fa-chart-line"></i> Performance</h4>
+                                    <div class="info-grid" id="performanceGrid">
+                                        <!-- Performance info will be populated by JavaScript -->
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Right column: Reviews -->
+                            <div class="driver-reviews-section">
+                                <div class="info-card">
+                                    <h4><i class="fas fa-star"></i> Passenger Reviews</h4>
+                                    <div class="reviews-list" id="reviewsList">
+                                        <!-- Reviews will be populated by JavaScript -->
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <div class="driver-profile-actions">
+                        <button type="button" class="btn btn-cancel" data-bs-dismiss="modal">Close</button>
+                        <button type="button" class="btn btn-logout" id="requestRideFromProfileBtn">
+                            <i class="fas fa-motorcycle me-2"></i>Request Ride
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -1323,6 +2699,15 @@ function getDriverAvatar($driver, $size = 'small') {
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         $(document).ready(function() {
+            // Check for saved dark mode preference
+            const isDarkMode = localStorage.getItem('darkMode') === 'true';
+            const body = $('body');
+            
+            // Apply dark mode if previously enabled
+            if (isDarkMode) {
+                body.addClass('dark-mode');
+            }
+            
             // Toggle sidebar on mobile
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
@@ -1342,6 +2727,29 @@ function getDriverAvatar($driver, $size = 'small') {
                     }
                 }
             });
+            
+            // Notification Panel Toggle
+            const notificationBtn = document.getElementById('notificationBtn');
+            const notificationPanel = document.getElementById('notificationPanel');
+
+            if (notificationBtn && notificationPanel) {
+                notificationBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    notificationPanel.classList.toggle('active');
+                });
+
+                // Close notification panel when clicking outside
+                document.addEventListener('click', function(e) {
+                    if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+                        notificationPanel.classList.remove('active');
+                    }
+                });
+
+                // Prevent panel from closing when clicking inside it
+                notificationPanel.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                });
+            }
             
             // Toggle schedule fields
             $('#isScheduled').on('change', function() {
@@ -1451,7 +2859,262 @@ function getDriverAvatar($driver, $size = 'small') {
                 $('#requestRideModal').modal('show');
             });
             
-            // Form validation for scheduled rides
+            // Handle view driver profile button click (both avatar and driver details)
+            $(document).on('click', '.view-driver-profile-btn', function() {
+                const driverId = $(this).data('driver-id');
+                loadDriverProfile(driverId);
+            });
+            
+            // Function to load driver profile data
+            function loadDriverProfile(driverId) {
+                // Show loading state
+                $('#driverProfileModalLabel').text('Loading Driver Profile...');
+                $('#driverProfileName').text('Loading...');
+                $('#driverProfileStats').html('<div class="driver-stat"><div class="driver-stat-value">...</div><div class="driver-stat-label">Loading</div></div>');
+                $('#personalInfoGrid').html('<div class="info-item"><div class="info-label">Loading...</div><div class="info-value">Please wait</div></div>');
+                $('#reviewsList').html('<div class="no-reviews"><i class="fas fa-spinner fa-spin"></i><p>Loading reviews...</p></div>');
+                
+                // Make AJAX call to get driver details
+                $.ajax({
+                    url: '', // Current page
+                    type: 'POST',
+                    data: {
+                        ajax_request: 'get_driver_details',
+                        driver_id: driverId
+                    },
+                    dataType: 'json',
+                    success: function(response) {
+                        if (response.success) {
+                            const driver = response.driver;
+                            const reviews = response.reviews;
+                            
+                            // Update modal title
+                            $('#driverProfileModalLabel').text(driver.full_name + ' - Driver Profile');
+                            
+                            // Update header
+                            $('#driverProfileName').text(driver.full_name);
+                            $('#driverTagline').text('Professional driver with ' + driver.total_rides + ' completed rides');
+                            
+                            // Update status badge
+                            const statusBadge = $('#driverStatusBadge');
+                            statusBadge.removeClass('status-online status-offline');
+                            if (driver.online_status === 'Online') {
+                                statusBadge.addClass('status-online').text('Online');
+                            } else {
+                                statusBadge.addClass('status-offline').text('Offline');
+                            }
+                            
+                            // Update avatar
+                            const driverProfileAvatar = $('#driverProfileAvatar');
+                            driverProfileAvatar.empty();
+                            if (driver.profile_picture) {
+                                driverProfileAvatar.html('<img src="' + driver.profile_picture + '" alt="' + driver.full_name + '">');
+                            } else {
+                                const initials = getInitials(driver.fname, driver.lname);
+                                driverProfileAvatar.html('<span>' + initials + '</span>');
+                            }
+                            
+                            // Update stats
+                            const statsHtml = `
+                                <div class="driver-stat">
+                                    <div class="driver-stat-value">${driver.total_rides}</div>
+                                    <div class="driver-stat-label">Total Rides</div>
+                                </div>
+                                <div class="driver-stat">
+                                    <div class="driver-stat-value">${driver.avg_rating}</div>
+                                    <div class="driver-stat-label">Rating</div>
+                                </div>
+                                <div class="driver-stat">
+                                    <div class="driver-stat-value">₱${driver.total_earnings}</div>
+                                    <div class="driver-stat-label">Earnings</div>
+                                </div>
+                                <div class="driver-stat">
+                                    <div class="driver-stat-value">${driver.response_time}</div>
+                                    <div class="driver-stat-label">Avg. Response</div>
+                                </div>
+                            `;
+                            $('#driverProfileStats').html(statsHtml);
+                            
+                            // Update personal information
+                            const personalInfoHtml = `
+                                <div class="info-item">
+                                    <div class="info-label">Full Name</div>
+                                    <div class="info-value">${driver.full_name}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Email</div>
+                                    <div class="info-value">${driver.email}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Phone</div>
+                                    <div class="info-value">${driver.phone}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">License Number</div>
+                                    <div class="info-value">${driver.license_number}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Member Since</div>
+                                    <div class="info-value">${driver.joined_date}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Driver ID</div>
+                                    <div class="info-value">${driver.driver_id}</div>
+                                </div>
+                            `;
+                            $('#personalInfoGrid').html(personalInfoHtml);
+                            
+                            // Update vehicle information
+                            const vehicleInfoHtml = `
+                                <div class="info-item">
+                                    <div class="info-label">Vehicle Type</div>
+                                    <div class="info-value">${driver.vehicle_type}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Plate Number</div>
+                                    <div class="info-value">${driver.vehicle_plate}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Status</div>
+                                    <div class="info-value"><span class="badge ${driver.online_status === 'Online' ? 'bg-success' : 'bg-secondary'}">${driver.online_status}</span></div>
+                                </div>
+                            `;
+                            $('#vehicleInfoGrid').html(vehicleInfoHtml);
+                            
+                            // Update performance information
+                            const performanceHtml = `
+                                <div class="info-item">
+                                    <div class="info-label">Average Rating</div>
+                                    <div class="info-value">${driver.avg_rating} <i class="fas fa-star text-warning"></i></div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Total Ratings</div>
+                                    <div class="info-value">${driver.total_ratings}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Total Earnings</div>
+                                    <div class="info-value">₱${driver.total_earnings}</div>
+                                </div>
+                                <div class="info-item">
+                                    <div class="info-label">Response Time</div>
+                                    <div class="info-value">${driver.response_time}</div>
+                                </div>
+                            `;
+                            $('#performanceGrid').html(performanceHtml);
+                            
+                            // Update reviews
+                            if (reviews && reviews.length > 0) {
+                                let reviewsHtml = '';
+                                reviews.forEach(function(review) {
+                                    const ratingStars = getStarRating(review.rating);
+                                    const reviewDate = new Date(review.created_at).toLocaleDateString('en-US', {
+                                        year: 'numeric',
+                                        month: 'short',
+                                        day: 'numeric'
+                                    });
+                                    const passengerName = (review.passenger_fname || '') + ' ' + (review.passenger_lname || '');
+                                    const passengerInitials = getInitials(review.passenger_fname, review.passenger_lname);
+                                    
+                                    reviewsHtml += `
+                                        <div class="review-item">
+                                            <div class="review-header">
+                                                <div class="review-avatar">
+                                                    <span>${passengerInitials}</span>
+                                                </div>
+                                                <div class="reviewer-info">
+                                                    <div class="reviewer-name">${passengerName.trim() || 'Anonymous Passenger'}</div>
+                                                    <div class="review-date">${reviewDate}</div>
+                                                </div>
+                                                <div class="review-rating">
+                                                    ${ratingStars}
+                                                </div>
+                                            </div>
+                                            <div class="review-comment">
+                                                ${review.rating_comment ? review.rating_comment : 'No comment provided.'}
+                                            </div>
+                                        </div>
+                                    `;
+                                });
+                                $('#reviewsList').html(reviewsHtml);
+                            } else {
+                                $('#reviewsList').html(`
+                                    <div class="no-reviews">
+                                        <i class="fas fa-comment-slash"></i>
+                                        <p>No reviews yet</p>
+                                        <small class="text-muted">This driver hasn't received any reviews yet.</small>
+                                    </div>
+                                `);
+                            }
+                            
+                            // Set the driver ID for the request ride button in the profile modal
+                            $('#requestRideFromProfileBtn').data('driver-id', driverId);
+                            
+                            // Show the modal
+                            $('#driverProfileModal').modal('show');
+                        } else {
+                            console.error('AJAX error:', response.message);
+                            alert('Error loading driver profile: ' + response.message);
+                        }
+                    },
+                    error: function(xhr, status, error) {
+                        console.error('AJAX request failed:', status, error);
+                        alert('Error loading driver profile. Please try again.');
+                    }
+                });
+            }
+            
+            // Helper function to get initials
+            function getInitials(fname, lname) {
+                if (!fname && !lname) return 'US';
+                let initials = '';
+                if (fname) initials += fname.charAt(0).toUpperCase();
+                if (lname) initials += lname.charAt(0).toUpperCase();
+                return initials || 'US';
+            }
+            
+            // Helper function to get star rating HTML
+            function getStarRating(rating) {
+                let stars = '';
+                const fullStars = Math.floor(rating);
+                const hasHalfStar = rating % 1 >= 0.5;
+                
+                for (let i = 0; i < fullStars; i++) {
+                    stars += '<i class="fas fa-star"></i>';
+                }
+                
+                if (hasHalfStar) {
+                    stars += '<i class="fas fa-star-half-alt"></i>';
+                }
+                
+                const emptyStars = 5 - fullStars - (hasHalfStar ? 1 : 0);
+                for (let i = 0; i < emptyStars; i++) {
+                    stars += '<i class="far fa-star"></i>';
+                }
+                
+                return stars;
+            }
+            
+            // Handle request ride from profile modal
+            $('#requestRideFromProfileBtn').on('click', function() {
+                const driverId = $(this).data('driver-id');
+                
+                // Find the corresponding request ride button for this driver
+                const requestRideBtn = $('.request-ride-btn[data-driver-id="' + driverId + '"]');
+                
+                if (requestRideBtn.length > 0) {
+                    // Close the profile modal
+                    $('#driverProfileModal').modal('hide');
+                    
+                    // Trigger click on the request ride button after a short delay
+                    setTimeout(function() {
+                        requestRideBtn.click();
+                    }, 300);
+                } else {
+                    alert('Cannot request ride from this driver at the moment.');
+                }
+            });
+            
+            // Form validation for scheduled rides - CHANGED FROM 7 DAYS TO 24 HOURS
             $('#rideRequestForm').on('submit', function(e) {
                 if ($('#isScheduled').is(':checked') && !$('#scheduledTime').val()) {
                     e.preventDefault();
@@ -1473,11 +3136,11 @@ function getDriverAvatar($driver, $size = 'small') {
                         return false;
                     }
                     
-                    // Validate scheduled time is not more than 7 days in the future
-                    const maxTime = new Date(now.getTime() + 7 * 24 * 60 * 60000); // 7 days from now
+                    // CHANGED: Validate scheduled time is not more than 24 hours in the future (was 7 days)
+                    const maxTime = new Date(now.getTime() + 24 * 60 * 60000); // 24 hours from now (changed from 7 days)
                     if (scheduledTime > maxTime) {
                         e.preventDefault();
-                        alert('Scheduled rides cannot be more than 7 days in advance. Please select an earlier time.');
+                        alert('Scheduled rides cannot be more than 24 hours in advance. Please select an earlier time.');
                         $('#scheduledTime').focus();
                         return false;
                     }

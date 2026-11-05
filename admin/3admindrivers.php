@@ -113,6 +113,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: 3admindrivers.php");
         exit();
     }
+    
+    // Handle driver restriction
+    if (isset($_POST['restrict_driver'])) {
+        $driver_id = $_POST['driver_id'];
+        $restriction_reason = $_POST['restriction_reason'];
+        $restriction_duration = $_POST['restriction_duration'];
+        
+        // Calculate restriction end date
+        $restriction_start = date('Y-m-d H:i:s');
+        $restriction_end = date('Y-m-d H:i:s', strtotime("+$restriction_duration days"));
+        
+        // Update driver table
+        $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 1, restriction_reason = ?, restriction_start = ?, restriction_end = ?, restricted_by_admin = ? WHERE driver_id = ?");
+        $stmt->execute([$restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id'], $driver_id]);
+        
+        // Add to restriction history
+        $stmt = $pdo->prepare("INSERT INTO user_restrictions (user_id, user_type, restriction_reason, restriction_start, restriction_end, restricted_by_admin) VALUES (?, 'driver', ?, ?, ?, ?)");
+        $stmt->execute([$driver_id, $restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id']]);
+        
+        // Create notification
+        $driver_name = $_POST['driver_name'];
+        $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'warning', NOW())");
+        $stmt->execute(["Driver Restricted", "Driver $driver_name has been restricted until " . date('M j, Y', strtotime($restriction_end))]);
+        
+        $success_message = "Driver restricted successfully until " . date('M j, Y g:i A', strtotime($restriction_end));
+    }
+    
+    // Handle driver unrestriction
+    if (isset($_POST['unrestrict_driver'])) {
+        $driver_id = $_POST['driver_id'];
+        
+        // Update driver table
+        $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE driver_id = ?");
+        $stmt->execute([$driver_id]);
+        
+        // Create notification
+        $driver_name = $_POST['driver_name'];
+        $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'success', NOW())");
+        $stmt->execute(["Driver Unrestricted", "Driver $driver_name has been unrestricted and can now access their account"]);
+        
+        $success_message = "Driver restriction removed successfully";
+    }
 }
 
 // Handle driver actions
@@ -164,6 +206,20 @@ try {
     ");
     $drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
+    // Check if restriction has expired for each driver
+    foreach ($drivers as &$driver) {
+        if ($driver['is_restricted'] && $driver['restriction_end'] && strtotime($driver['restriction_end']) < time()) {
+            // Auto-remove expired restriction
+            $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE driver_id = ?");
+            $stmt->execute([$driver['driver_id']]);
+            
+            $driver['is_restricted'] = 0;
+            $driver['restriction_reason'] = null;
+            $driver['restriction_end'] = null;
+        }
+    }
+    unset($driver);
+    
 } catch (PDOException $e) {
     die("Error loading drivers: " . $e->getMessage());
 }
@@ -175,12 +231,16 @@ try {
     $total_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
 
     // Online drivers
-    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE online_status = 1");
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE online_status = 1 AND is_restricted = 0");
     $online_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
 
     // Available drivers
-    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE is_available = 1");
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE is_available = 1 AND is_restricted = 0");
     $available_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
+
+    // Restricted drivers
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE is_restricted = 1");
+    $restricted_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
 
     // Calculate total revenue from all drivers
     $stmt = $pdo->query("
@@ -192,7 +252,7 @@ try {
     $total_revenue = $total_revenue_result['total_revenue'];
     
 } catch (PDOException $e) {
-    $total_drivers = $online_drivers = $available_drivers = $total_revenue = 0;
+    $total_drivers = $online_drivers = $available_drivers = $restricted_drivers = $total_revenue = 0;
     error_log("Error loading statistics: " . $e->getMessage());
 }
 ?>
@@ -635,6 +695,7 @@ try {
         .stat-icon.online-drivers { background: rgba(16, 185, 129, 0.15); color: var(--success); }
         .stat-icon.available-drivers { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
         .stat-icon.revenue { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+        .stat-icon.restricted { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 
         .stat-info h3 {
             font-size: 28px;
@@ -773,6 +834,12 @@ try {
             color: var(--danger);
         }
 
+        .status-restricted {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+            border: 1px dashed var(--danger);
+        }
+
         .rating {
             display: flex;
             align-items: center;
@@ -789,6 +856,7 @@ try {
         .action-buttons {
             display: flex;
             gap: 8px;
+            flex-wrap: wrap;
         }
 
         .btn {
@@ -799,6 +867,9 @@ try {
             font-size: 12px;
             font-weight: 600;
             transition: all 0.3s;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
         }
 
         .btn-online {
@@ -818,6 +889,26 @@ try {
 
         .btn-availability:hover {
             background: var(--info);
+            color: white;
+        }
+
+        .btn-restrict {
+            background: rgba(245, 158, 11, 0.1);
+            color: var(--warning);
+        }
+
+        .btn-restrict:hover {
+            background: var(--warning);
+            color: white;
+        }
+
+        .btn-unrestrict {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+        }
+
+        .btn-unrestrict:hover {
+            background: var(--success);
             color: white;
         }
 
@@ -1073,6 +1164,85 @@ try {
             color: var(--gray);
         }
 
+        /* Restriction Modal Styles */
+        .restrict-modal .modal-header {
+            background: linear-gradient(135deg, var(--warning) 0%, #f59e0b 100%);
+        }
+
+        .restriction-info {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.2);
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+        .restriction-info h4 {
+            color: var(--warning);
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        .restriction-info p {
+            color: var(--gray);
+            font-size: 13px;
+            margin-bottom: 5px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: var(--dark);
+            font-size: 14px;
+        }
+
+        .form-control {
+            width: 100%;
+            padding: 12px 16px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            font-size: 14px;
+            transition: all 0.3s;
+            background: #f8fafc;
+        }
+
+        .form-control:focus {
+            outline: none;
+            border-color: var(--primary);
+            background: white;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        textarea.form-control {
+            min-height: 100px;
+            resize: vertical;
+        }
+
+        .alert {
+            padding: 15px 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .alert-success {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        .alert-error {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+        }
+
         @media (max-width: 1024px) {
             .stats-container {
                 grid-template-columns: repeat(2, 1fr);
@@ -1175,6 +1345,9 @@ try {
                 <a href="5adminFareManagement.php" class="menu-item">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
+                <a href="admin_reports.php" class="menu-item">
+    <i class="fas fa-flag"></i> Reports
+</a>
                 <a href="4adminsettings.php" class="menu-item">
                     <i class="fas fa-cog"></i> Settings
                 </a>
@@ -1293,6 +1466,19 @@ try {
                 </div>
             </div>
             
+            <!-- Messages -->
+            <?php if (isset($success_message)): ?>
+                <div class="alert alert-success">
+                    <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
+                </div>
+            <?php endif; ?>
+            
+            <?php if (isset($error_message)): ?>
+                <div class="alert alert-error">
+                    <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
+                </div>
+            <?php endif; ?>
+            
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1334,6 +1520,16 @@ try {
                         <p>Total Revenue</p>
                     </div>
                 </div>
+                
+                <div class="stat-card">
+                    <div class="stat-icon restricted">
+                        <i class="fas fa-user-slash"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3><?php echo $restricted_drivers; ?></h3>
+                        <p>Restricted Drivers</p>
+                    </div>
+                </div>
             </div>
             
             <!-- Drivers Table -->
@@ -1355,6 +1551,7 @@ try {
                             <th>Rating</th>
                             <th>Online Status</th>
                             <th>Availability</th>
+                            <th>Restriction</th>
                             <th>Total Rides</th>
                             <th>Total Revenue</th>
                             <th>Joined</th>
@@ -1402,11 +1599,36 @@ try {
                                     <?php echo $driver['is_available'] ? 'Available' : 'Unavailable'; ?>
                                 </span>
                             </td>
+                            <td>
+                                <?php if ($driver['is_restricted']): ?>
+                                    <span class="status-badge status-restricted" title="<?php echo htmlspecialchars($driver['restriction_reason']); ?>">
+                                        <i class="fas fa-ban"></i> Until <?php echo date('M j', strtotime($driver['restriction_end'])); ?>
+                                    </span>
+                                <?php else: ?>
+                                    <span style="color: var(--success);">Active</span>
+                                <?php endif; ?>
+                            </td>
                             <td><?php echo $driver['total_rides'] ?? 0; ?></td>
                             <td class="revenue">₱<?php echo number_format($driver['total_revenue'] ?? 0, 2); ?></td>
                             <td><?php echo date('M j, Y', strtotime($driver['created_at'])); ?></td>
                             <td>
                                 <div class="action-buttons">
+                                    <?php if ($driver['is_restricted']): ?>
+                                        <form method="POST" style="display: inline;">
+                                            <input type="hidden" name="driver_id" value="<?php echo $driver['driver_id']; ?>">
+                                            <input type="hidden" name="driver_name" value="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>">
+                                            <button type="submit" name="unrestrict_driver" class="btn btn-unrestrict" title="Remove Restriction">
+                                                <i class="fas fa-check"></i> Unrestrict
+                                            </button>
+                                        </form>
+                                    <?php else: ?>
+                                        <button class="btn btn-restrict" 
+                                                onclick="openRestrictModal(<?php echo $driver['driver_id']; ?>, '<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>')"
+                                                title="Restrict Driver">
+                                            <i class="fas fa-ban"></i> Restrict
+                                        </button>
+                                    <?php endif; ?>
+                                    
                                     <button class="btn btn-online" 
                                             onclick="toggleOnlineStatus(<?php echo $driver['driver_id']; ?>)"
                                             title="Toggle Online Status">
@@ -1450,6 +1672,64 @@ try {
                 <div class="loading">
                     <i class="fas fa-spinner fa-spin"></i> Loading driver details...
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Restriction Modal -->
+    <div id="restrictModal" class="modal restrict-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Restrict Driver</h2>
+                <button class="close-btn" onclick="closeRestrictModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="restriction-info">
+                    <h4><i class="fas fa-exclamation-triangle"></i> Driver Restriction</h4>
+                    <p>Restricted drivers will not be able to:</p>
+                    <ul style="margin-left: 20px; color: var(--gray);">
+                        <li>Accept ride requests</li>
+                        <li>Go online or change availability</li>
+                        <li>Access their driver account</li>
+                        <li>Receive ride notifications</li>
+                        <li>A restriction modal will appear when they try to login</li>
+                    </ul>
+                </div>
+                
+                <form method="POST" id="restrictForm">
+                    <input type="hidden" name="driver_id" id="restrict_driver_id">
+                    <input type="hidden" name="driver_name" id="restrict_driver_name">
+                    
+                    <div class="form-group">
+                        <label for="restriction_reason">Restriction Reason *</label>
+                        <textarea id="restriction_reason" name="restriction_reason" class="form-control" placeholder="Enter reason for restricting this driver..." required></textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="restriction_duration">Restriction Duration *</label>
+                        <select id="restriction_duration" name="restriction_duration" class="form-control" required>
+                            <option value="">Select Duration</option>
+                            <option value="1">1 Day</option>
+                            <option value="3">3 Days</option>
+                            <option value="7">7 Days</option>
+                            <option value="14">14 Days</option>
+                            <option value="30">30 Days</option>
+                            <option value="90">90 Days</option>
+                            <option value="365">Permanent (1 Year)</option>
+                        </select>
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 25px;">
+                        <button type="button" class="btn" onclick="closeRestrictModal()" style="background: var(--gray-light); color: var(--gray);">
+                            Cancel
+                        </button>
+                        <button type="submit" name="restrict_driver" class="btn btn-warning">
+                            <i class="fas fa-ban"></i> Restrict Driver
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
@@ -1597,6 +1877,7 @@ try {
                         <h4>Status Information</h4>
                         <p><strong>Online Status:</strong> <span class="status-badge ${driver.online_status ? 'status-online' : 'status-offline'}">${driver.online_status ? 'Online' : 'Offline'}</span></p>
                         <p><strong>Availability:</strong> <span class="status-badge ${driver.is_available ? 'status-available' : 'status-unavailable'}">${driver.is_available ? 'Available' : 'Unavailable'}</span></p>
+                        <p><strong>Restriction:</strong> ${driver.is_restricted ? `<span class="status-badge status-restricted">Restricted until ${formatDate(driver.restriction_end)}</span>` : '<span style="color: var(--success);">Active</span>'}</p>
                     </div>
                     <div class="info-card">
                         <h4>Account Information</h4>
@@ -1641,11 +1922,31 @@ try {
             document.getElementById('driverModal').style.display = 'none';
         }
 
-        // Close modal when clicking outside
+        // Restriction Modal Functions
+        function openRestrictModal(driverId, driverName) {
+            document.getElementById('restrict_driver_id').value = driverId;
+            document.getElementById('restrict_driver_name').value = driverName;
+            document.getElementById('restrictModal').style.display = 'block';
+            
+            // Update modal header to show which driver is being restricted
+            document.querySelector('#restrictModal .modal-header h2').textContent = `Restrict Driver: ${driverName}`;
+        }
+
+        function closeRestrictModal() {
+            document.getElementById('restrictModal').style.display = 'none';
+            document.getElementById('restrictForm').reset();
+        }
+
+        // Close modals when clicking outside
         window.onclick = function(event) {
-            const modal = document.getElementById('driverModal');
-            if (event.target === modal) {
+            const driverModal = document.getElementById('driverModal');
+            const restrictModal = document.getElementById('restrictModal');
+            
+            if (event.target === driverModal) {
                 closeModal();
+            }
+            if (event.target === restrictModal) {
+                closeRestrictModal();
             }
         }
 

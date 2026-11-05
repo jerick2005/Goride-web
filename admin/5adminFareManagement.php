@@ -895,6 +895,9 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                 <a href="5adminFareManagement.php" class="menu-item active">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
+                <a href="admin_reports.php" class="menu-item">
+    <i class="fas fa-flag"></i> Reports
+</a>
                 <a href="4adminsettings.php" class="menu-item">
                     <i class="fas fa-cog"></i> Settings
                 </a>

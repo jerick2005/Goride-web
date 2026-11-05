@@ -1,0 +1,21 @@
+# OS and editor noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
+.idea/
+.vscode/
+
+# Runtime uploads (user-generated content)
+/1homepage/uploads/
+/DriverDash/uploads/
+/uploads/
+
+# Logs and temporary files
+*.log
+error_log
+*.tmp
+
+# Local configuration overrides
+config.local.php

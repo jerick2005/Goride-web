@@ -65,6 +65,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: 2adminusers.php");
         exit();
     }
+    
+    // Handle user restriction
+    if (isset($_POST['restrict_user'])) {
+        $user_id = $_POST['user_id'];
+        $user_type = $_POST['user_type'];
+        $restriction_reason = $_POST['restriction_reason'];
+        $restriction_duration = $_POST['restriction_duration'];
+        
+        // Calculate restriction end date
+        $restriction_start = date('Y-m-d H:i:s');
+        $restriction_end = date('Y-m-d H:i:s', strtotime("+$restriction_duration days"));
+        
+        // Update user table
+        $table = ($user_type === 'passenger') ? 'passengers' : 'drivers';
+        $id_field = ($user_type === 'passenger') ? 'passenger_id' : 'driver_id';
+        
+        $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 1, restriction_reason = ?, restriction_start = ?, restriction_end = ?, restricted_by_admin = ? WHERE $id_field = ?");
+        $stmt->execute([$restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id'], $user_id]);
+        
+        // Add to restriction history
+        $stmt = $pdo->prepare("INSERT INTO user_restrictions (user_id, user_type, restriction_reason, restriction_start, restriction_end, restricted_by_admin) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt->execute([$user_id, $user_type, $restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id']]);
+        
+        // Create notification
+        $user_name = $_POST['user_name'];
+        $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'warning', NOW())");
+        $stmt->execute(["User Restricted", "User $user_name has been restricted until " . date('M j, Y', strtotime($restriction_end))]);
+        
+        $success_message = "User restricted successfully until " . date('M j, Y g:i A', strtotime($restriction_end));
+    }
+    
+    // Handle user unrestriction
+    if (isset($_POST['unrestrict_user'])) {
+        $user_id = $_POST['user_id'];
+        $user_type = $_POST['user_type'];
+        
+        // Update user table
+        $table = ($user_type === 'passenger') ? 'passengers' : 'drivers';
+        $id_field = ($user_type === 'passenger') ? 'passenger_id' : 'driver_id';
+        
+        $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE $id_field = ?");
+        $stmt->execute([$user_id]);
+        
+        // Create notification
+        $user_name = $_POST['user_name'];
+        $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'success', NOW())");
+        $stmt->execute(["User Unrestricted", "User $user_name has been unrestricted and can now access their account"]);
+        
+        $success_message = "User restriction removed successfully";
+    }
 }
 
 // Handle user actions (delete)
@@ -96,15 +146,15 @@ if (isset($_GET['action']) && isset($_GET['id']) && isset($_GET['type'])) {
 // Get all users from different tables
 try {
     // Get all passengers
-    $stmt = $pdo->query("SELECT *, 'passenger' as user_type, passenger_id as id, fname, lname, email, phone, created_at FROM passengers");
+    $stmt = $pdo->query("SELECT *, 'passenger' as user_type, passenger_id as id, fname, lname, email, phone, created_at, is_restricted, restriction_reason, restriction_end FROM passengers");
     $passengers = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     // Get all drivers
-    $stmt = $pdo->query("SELECT *, 'driver' as user_type, driver_id as id, fname, lname, email, phone, created_at FROM drivers");
+    $stmt = $pdo->query("SELECT *, 'driver' as user_type, driver_id as id, fname, lname, email, phone, created_at, is_restricted, restriction_reason, restriction_end FROM drivers");
     $drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
-    // Get all admins
-    $stmt = $pdo->query("SELECT *, 'admin' as user_type, admin_id as id, fname, lname, email, phone, created_at FROM admins WHERE is_active = 1");
+    // Get all admins - Fixed query to handle missing restriction fields
+    $stmt = $pdo->query("SELECT *, 'admin' as user_type, admin_id as id, fname, lname, email, phone, created_at, 0 as is_restricted, NULL as restriction_reason, NULL as restriction_end FROM admins WHERE is_active = 1");
     $admins = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     // Combine all users
@@ -134,6 +184,20 @@ try {
             $user['vehicle_type'] = $user['vehicle_type'] ?? 'N/A';
             $user['vehicle_plate'] = $user['vehicle_plate'] ?? 'N/A';
         }
+        
+        // Check if restriction has expired (only for passengers and drivers)
+        if ($user['user_type'] !== 'admin' && $user['is_restricted'] && $user['restriction_end'] && strtotime($user['restriction_end']) < time()) {
+            // Auto-remove expired restriction
+            $table = ($user['user_type'] === 'passenger') ? 'passengers' : 'drivers';
+            $id_field = ($user['user_type'] === 'passenger') ? 'passenger_id' : 'driver_id';
+            
+            $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE $id_field = ?");
+            $stmt->execute([$user['id']]);
+            
+            $user['is_restricted'] = 0;
+            $user['restriction_reason'] = null;
+            $user['restriction_end'] = null;
+        }
     }
     unset($user);
     
@@ -155,16 +219,25 @@ try {
     $stmt = $pdo->query("SELECT COUNT(*) as total FROM admins WHERE is_active = 1");
     $total_admins = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
 
+    // Restricted users
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM passengers WHERE is_restricted = 1");
+    $restricted_passengers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
+    
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE is_restricted = 1");
+    $restricted_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
+    
+    $restricted_users = $restricted_passengers + $restricted_drivers;
+
     // Total users
     $total_users = $total_passengers + $total_drivers + $total_admins;
     
     // Active users (drivers online + all passengers/admins considered active)
-    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE online_status = 1");
+    $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE online_status = 1 AND is_restricted = 0");
     $active_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
     $active_users = $total_passengers + $active_drivers + $total_admins;
     
 } catch (PDOException $e) {
-    $total_users = $active_users = $total_drivers = $total_passengers = $total_admins = 0;
+    $total_users = $active_users = $total_drivers = $total_passengers = $total_admins = $restricted_users = 0;
     error_log("Error loading statistics: " . $e->getMessage());
 }
 ?>
@@ -608,6 +681,7 @@ try {
         .stat-icon.drivers { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
         .stat-icon.passengers { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
         .stat-icon.admins { background: rgba(139, 92, 246, 0.15); color: #8b5cf6; }
+        .stat-icon.restricted { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 
         .stat-info h3 {
             font-size: 28px;
@@ -732,6 +806,12 @@ try {
             color: var(--danger);
         }
 
+        .status-restricted {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+            border: 1px dashed var(--danger);
+        }
+
         .user-type {
             padding: 6px 12px;
             border-radius: 6px;
@@ -757,6 +837,7 @@ try {
         .action-buttons {
             display: flex;
             gap: 8px;
+            flex-wrap: wrap;
         }
 
         .btn {
@@ -767,6 +848,9 @@ try {
             font-size: 12px;
             font-weight: 600;
             transition: all 0.3s;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
         }
 
         .btn-edit {
@@ -779,6 +863,26 @@ try {
             color: white;
         }
 
+        .btn-restrict {
+            background: rgba(245, 158, 11, 0.1);
+            color: var(--warning);
+        }
+
+        .btn-restrict:hover {
+            background: var(--warning);
+            color: white;
+        }
+
+        .btn-unrestrict {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+        }
+
+        .btn-unrestrict:hover {
+            background: var(--success);
+            color: white;
+        }
+
         .btn-delete {
             background: rgba(239, 68, 68, 0.1);
             color: var(--danger);
@@ -787,6 +891,152 @@ try {
         .btn-delete:hover {
             background: var(--danger);
             color: white;
+        }
+
+        /* Modal Styles */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        .modal-content {
+            background-color: white;
+            margin: 5% auto;
+            border-radius: 16px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+            animation: slideIn 0.3s;
+        }
+
+        @keyframes slideIn {
+            from { transform: translateY(-50px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        .modal-header {
+            padding: 25px 30px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--warning) 0%, #f59e0b 100%);
+            color: white;
+            border-radius: 16px 16px 0 0;
+        }
+
+        .modal-header h2 {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .close-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 20px;
+            transition: all 0.3s;
+        }
+
+        .close-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        .modal-body {
+            padding: 30px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: var(--dark);
+            font-size: 14px;
+        }
+
+        .form-control {
+            width: 100%;
+            padding: 12px 16px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            font-size: 14px;
+            transition: all 0.3s;
+            background: #f8fafc;
+        }
+
+        .form-control:focus {
+            outline: none;
+            border-color: var(--primary);
+            background: white;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        textarea.form-control {
+            min-height: 100px;
+            resize: vertical;
+        }
+
+        .alert {
+            padding: 15px 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .alert-success {
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        .alert-error {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+        }
+
+        .restriction-info {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.2);
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+        .restriction-info h4 {
+            color: var(--warning);
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        .restriction-info p {
+            color: var(--gray);
+            font-size: 13px;
+            margin-bottom: 5px;
         }
 
         @media (max-width: 1024px) {
@@ -836,6 +1086,10 @@ try {
                 width: 100%;
             }
             
+            .action-buttons {
+                flex-direction: column;
+            }
+            
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -865,6 +1119,9 @@ try {
                 <a href="5adminFareManagement.php" class="menu-item">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
+                <a href="admin_reports.php" class="menu-item">
+    <i class="fas fa-flag"></i> Reports
+</a>
                 <a href="4adminsettings.php" class="menu-item">
                     <i class="fas fa-cog"></i> Settings
                 </a>
@@ -983,6 +1240,19 @@ try {
                 </div>
             </div>
             
+            <!-- Messages -->
+            <?php if (isset($success_message)): ?>
+                <div class="alert alert-success">
+                    <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
+                </div>
+            <?php endif; ?>
+            
+            <?php if (isset($error_message)): ?>
+                <div class="alert alert-error">
+                    <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
+                </div>
+            <?php endif; ?>
+            
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1034,6 +1304,16 @@ try {
                         <p>Admins</p>
                     </div>
                 </div>
+                
+                <div class="stat-card">
+                    <div class="stat-icon restricted">
+                        <i class="fas fa-user-slash"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3><?php echo $restricted_users; ?></h3>
+                        <p>Restricted Users</p>
+                    </div>
+                </div>
             </div>
             
             <!-- Users Table -->
@@ -1054,6 +1334,7 @@ try {
                             <th>Contact</th>
                             <th>Driver Info</th>
                             <th>Status</th>
+                            <th>Restriction</th>
                             <th>Joined</th>
                             <th>Actions</th>
                         </tr>
@@ -1068,7 +1349,7 @@ try {
                                     </div>
                                     <div class="user-details">
                                         <h4><?php echo htmlspecialchars($user['display_name']); ?></h4>
-                                        <p><?php echo htmlspecialchars($user['email']); ?></p>
+                                        <p>ID: <?php echo $user['id']; ?></p>
                                     </div>
                                 </div>
                             </td>
@@ -1077,7 +1358,9 @@ try {
                                     <?php echo ucfirst($user['user_type']); ?>
                                 </span>
                             </td>
-                            <td><?php echo htmlspecialchars($user['phone'] ?? 'N/A'); ?></td>
+                            <td><?php echo htmlspecialchars($user['email']); ?><br>
+                                <small style="color: var(--gray);"><?php echo htmlspecialchars($user['phone'] ?? 'N/A'); ?></small>
+                            </td>
                             <td>
                                 <?php if ($user['user_type'] === 'driver'): ?>
                                     <small>
@@ -1094,23 +1377,112 @@ try {
                                     <?php echo ucfirst($user['status']); ?>
                                 </span>
                             </td>
+                            <td>
+                                <?php if ($user['is_restricted']): ?>
+                                    <span class="status-badge status-restricted" title="<?php echo htmlspecialchars($user['restriction_reason']); ?>">
+                                        <i class="fas fa-ban"></i> Until <?php echo date('M j', strtotime($user['restriction_end'])); ?>
+                                    </span>
+                                <?php else: ?>
+                                    <span style="color: var(--success);">Active</span>
+                                <?php endif; ?>
+                            </td>
                             <td><?php echo date('M j, Y', strtotime($user['created_at'])); ?></td>
                             <td>
                                 <div class="action-buttons">
+                                    <?php if ($user['user_type'] !== 'admin'): ?>
+                                        <?php if ($user['is_restricted']): ?>
+                                            <form method="POST" style="display: inline;">
+                                                <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
+                                                <input type="hidden" name="user_type" value="<?php echo $user['user_type']; ?>">
+                                                <input type="hidden" name="user_name" value="<?php echo htmlspecialchars($user['display_name']); ?>">
+                                                <button type="submit" name="unrestrict_user" class="btn btn-unrestrict" title="Remove Restriction">
+                                                    <i class="fas fa-check"></i> Unrestrict
+                                                </button>
+                                            </form>
+                                        <?php else: ?>
+                                            <button class="btn btn-restrict" 
+                                                    onclick="openRestrictModal(<?php echo $user['id']; ?>, '<?php echo $user['user_type']; ?>', '<?php echo htmlspecialchars($user['display_name']); ?>')"
+                                                    title="Restrict User">
+                                                <i class="fas fa-ban"></i> Restrict
+                                            </button>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                    
                                     <button class="btn btn-edit" title="Edit User">
                                         <i class="fas fa-edit"></i>
                                     </button>
-                                    <button class="btn btn-delete" 
-                                            onclick="deleteUser(<?php echo $user['id']; ?>, '<?php echo $user['user_type']; ?>')"
-                                            title="Delete User">
-                                        <i class="fas fa-trash"></i>
-                                    </button>
+                                    
+                                    <?php if ($user['user_type'] !== 'admin' || $user['id'] != $_SESSION['admin_id']): ?>
+                                        <button class="btn btn-delete" 
+                                                onclick="deleteUser(<?php echo $user['id']; ?>, '<?php echo $user['user_type']; ?>')"
+                                                title="Delete User">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Restriction Modal -->
+    <div id="restrictModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Restrict User</h2>
+                <button class="close-btn" onclick="closeRestrictModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="restriction-info">
+                    <h4><i class="fas fa-exclamation-triangle"></i> User Restriction</h4>
+                    <p>Restricted users will not be able to:</p>
+                    <ul style="margin-left: 20px; color: var(--gray);">
+                        <li>Book or accept rides</li>
+                        <li>Access their account during restriction period</li>
+                        <li>Receive notifications</li>
+                        <li>A restriction modal will appear when they try to login</li>
+                    </ul>
+                </div>
+                
+                <form method="POST" id="restrictForm">
+                    <input type="hidden" name="user_id" id="restrict_user_id">
+                    <input type="hidden" name="user_type" id="restrict_user_type">
+                    <input type="hidden" name="user_name" id="restrict_user_name">
+                    
+                    <div class="form-group">
+                        <label for="restriction_reason">Restriction Reason *</label>
+                        <textarea id="restriction_reason" name="restriction_reason" class="form-control" placeholder="Enter reason for restricting this user..." required></textarea>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="restriction_duration">Restriction Duration *</label>
+                        <select id="restriction_duration" name="restriction_duration" class="form-control" required>
+                            <option value="">Select Duration</option>
+                            <option value="1">1 Day</option>
+                            <option value="3">3 Days</option>
+                            <option value="7">7 Days</option>
+                            <option value="14">14 Days</option>
+                            <option value="30">30 Days</option>
+                            <option value="90">90 Days</option>
+                            <option value="365">Permanent (1 Year)</option>
+                        </select>
+                    </div>
+                    
+                    <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 25px;">
+                        <button type="button" class="btn" onclick="closeRestrictModal()" style="background: var(--gray-light); color: var(--gray);">
+                            Cancel
+                        </button>
+                        <button type="submit" name="restrict_user" class="btn btn-warning">
+                            <i class="fas fa-ban"></i> Restrict User
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
@@ -1143,6 +1515,30 @@ try {
             }
         }
 
+        // Restriction Modal Functions
+        function openRestrictModal(userId, userType, userName) {
+            document.getElementById('restrict_user_id').value = userId;
+            document.getElementById('restrict_user_type').value = userType;
+            document.getElementById('restrict_user_name').value = userName;
+            document.getElementById('restrictModal').style.display = 'block';
+            
+            // Update modal header to show which user is being restricted
+            document.querySelector('#restrictModal .modal-header h2').textContent = `Restrict User: ${userName}`;
+        }
+
+        function closeRestrictModal() {
+            document.getElementById('restrictModal').style.display = 'none';
+            document.getElementById('restrictForm').reset();
+        }
+
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const modal = document.getElementById('restrictModal');
+            if (event.target === modal) {
+                closeRestrictModal();
+            }
+        }
+
         // Search functionality
         document.getElementById('searchInput').addEventListener('input', function(e) {
             const searchTerm = e.target.value.toLowerCase();
@@ -1151,6 +1547,17 @@ try {
             rows.forEach(row => {
                 const text = row.textContent.toLowerCase();
                 row.style.display = text.includes(searchTerm) ? '' : 'none';
+            });
+        });
+
+        // Auto-remove expired restrictions on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            // This would typically be handled server-side, but we can trigger a refresh
+            // to ensure any expired restrictions are cleared from the display
+            const restrictedUsers = document.querySelectorAll('.status-restricted');
+            restrictedUsers.forEach(user => {
+                // In a real implementation, you might want to check expiration here
+                // For now, we rely on the server-side check
             });
         });
     </script>

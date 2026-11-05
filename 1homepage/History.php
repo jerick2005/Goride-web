@@ -22,6 +22,8 @@ $all_rides = [];
 $error = '';
 $success = '';
 $passenger_info = [];
+$unread_notifications_count = 0;
+$recent_notifications = [];
 
 // Check for success message from homepage
 if (isset($_SESSION['success'])) {
@@ -37,14 +39,66 @@ try {
     $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     
     // Get passenger information
-$stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
-$stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-$stmt->execute();
-$passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
 
-if (!$passenger_info) {
-    throw new Exception("Passenger information not found.");
-}
+    if (!$passenger_info) {
+        throw new Exception("Passenger information not found.");
+    }
+    
+    // Get unread notifications count
+    $stmt = $conn->prepare("
+        SELECT COUNT(*) as count 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        AND is_read = 0
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
+    
+    // Get recent notifications
+    $stmt = $conn->prepare("
+        SELECT * 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        ORDER BY created_at DESC 
+        LIMIT 10
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    // Handle notification actions
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (isset($_POST['mark_all_read'])) {
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=$filter");
+            exit();
+        }
+        
+        if (isset($_POST['mark_as_read'])) {
+            $notification_id = $_POST['notification_id'];
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
+            $stmt->bindParam(':id', $notification_id);
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=$filter");
+            exit();
+        }
+        
+        if (isset($_POST['clear_all_notifications'])) {
+            $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=$filter");
+            exit();
+        }
+    }
     
     // Handle cancel ride request
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_ride'])) {
@@ -65,24 +119,7 @@ if (!$passenger_info) {
         }
     }
     
-    // Handle delete ride request
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_ride'])) {
-        $booking_id = $_POST['booking_id'];
-        
-        // Delete ride from database
-        $stmt = $conn->prepare("DELETE FROM ride_bookings WHERE booking_id = :booking_id AND passenger_id = :passenger_id");
-        $stmt->bindParam(':booking_id', $booking_id);
-        $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-        
-        if ($stmt->execute()) {
-            $success = "Ride deleted successfully!";
-            // Refresh the page to show updated list
-            header("Location: History.php?filter=$filter");
-            exit();
-        } else {
-            $error = "Failed to delete ride. Please try again.";
-        }
-    }
+    // Handle delete ride request - REMOVED THIS SECTION
     
     // Handle rating submission
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_rating'])) {
@@ -143,7 +180,7 @@ if (!$passenger_info) {
     // Get all rides for passenger
     $passenger_id = $_SESSION['user_id'];
     
-    // Auto-cancel expired scheduled rides (24 hours after booking)
+    // CHANGED: Auto-cancel expired scheduled rides (24 hours after booking instead of 7 days)
     $current_datetime = date('Y-m-d H:i:s');
     $stmt = $conn->prepare("
         UPDATE ride_bookings 
@@ -153,6 +190,21 @@ if (!$passenger_info) {
         AND booking_status IN ('pending', 'accepted')
         AND automatic_cancel_time IS NOT NULL 
         AND automatic_cancel_time <= :current_datetime
+    ");
+    $stmt->bindParam(':passenger_id', $passenger_id);
+    $stmt->bindParam(':current_datetime', $current_datetime);
+    $stmt->execute();
+    
+    // Also update scheduled rides that have passed their scheduled expiry time (15 minutes after scheduled time)
+    $stmt = $conn->prepare("
+        UPDATE ride_bookings 
+        SET booking_status = 'cancelled', 
+            cancellation_reason = 'Automatically cancelled: Driver did not respond within scheduled time'
+        WHERE passenger_id = :passenger_id 
+        AND booking_status = 'pending'
+        AND is_scheduled = 1
+        AND scheduled_expiry IS NOT NULL 
+        AND scheduled_expiry <= :current_datetime
     ");
     $stmt->bindParam(':passenger_id', $passenger_id);
     $stmt->bindParam(':current_datetime', $current_datetime);
@@ -295,6 +347,52 @@ function isNearAutoCancel($automatic_cancel_time) {
     $time_diff = $cancel_time - $current_time;
     return $time_diff > 0 && $time_diff <= 3600; // Within 1 hour
 }
+
+// Function to calculate auto-cancel time (24 hours from creation for non-scheduled, or from scheduled time for scheduled rides)
+function calculateAutoCancelTime($ride) {
+    if ($ride['is_scheduled'] == 1 && !empty($ride['scheduled_time'])) {
+        // For scheduled rides: 24 hours from scheduled time
+        $scheduled_time = strtotime($ride['scheduled_time']);
+        return date('Y-m-d H:i:s', $scheduled_time + (24 * 60 * 60));
+    } else {
+        // For regular rides: 24 hours from booking creation
+        $created_time = strtotime($ride['booking_time']);
+        return date('Y-m-d H:i:s', $created_time + (24 * 60 * 60));
+    }
+}
+
+// Update auto-cancel times for active rides that don't have one
+try {
+    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
+    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    
+    // Get active rides without auto-cancel time
+    $stmt = $conn->prepare("
+        SELECT booking_id, booking_time, is_scheduled, scheduled_time 
+        FROM ride_bookings 
+        WHERE passenger_id = :passenger_id 
+        AND booking_status IN ('pending', 'accepted')
+        AND automatic_cancel_time IS NULL
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $rides_without_cancel_time = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    foreach ($rides_without_cancel_time as $ride) {
+        $auto_cancel_time = calculateAutoCancelTime($ride);
+        $update_stmt = $conn->prepare("
+            UPDATE ride_bookings 
+            SET automatic_cancel_time = :auto_cancel_time 
+            WHERE booking_id = :booking_id
+        ");
+        $update_stmt->bindParam(':auto_cancel_time', $auto_cancel_time);
+        $update_stmt->bindParam(':booking_id', $ride['booking_id']);
+        $update_stmt->execute();
+    }
+} catch (PDOException $e) {
+    // Log error but don't break the page
+    error_log("Error updating auto-cancel times: " . $e->getMessage());
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -321,6 +419,14 @@ function isNearAutoCancel($automatic_cancel_time) {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
+            
+            /* Dark mode variables */
+            --bg-dark: #0f1419;
+            --bg-card-dark: #1e2328;
+            --bg-sidebar-dark: #151a21;
+            --text-dark-mode: #e4e6ea;
+            --text-muted-dark: #a0a4a8;
+            --border-dark: #2a2f35;
         }
         
         * {
@@ -335,27 +441,189 @@ function isNearAutoCancel($automatic_cancel_time) {
             display: flex;
             min-height: 100vh;
             color: var(--text-dark);
+            transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Dark Mode Styles */
+        body.dark-mode {
+            background-color: var(--bg-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .main-content {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .card {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .card-header {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .stat-card {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .stat-info h3 {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .stat-info p {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .history-item {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .history-item:hover {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .ride-details h5 {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .ride-details p {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .text-muted {
+            color: var(--text-muted-dark) !important;
+        }
+        
+        body.dark-mode .alert-success {
+            background-color: #0d3b1e;
+            color: #4ade80;
+            border: 1px solid #14532d;
+        }
+        
+        body.dark-mode .alert-danger {
+            background-color: #431318;
+            color: #f87171;
+            border: 1px solid #7f1d1d;
+        }
+        
+        body.dark-mode .btn-cancel {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .btn-cancel:hover {
+            background-color: var(--border-dark);
+        }
+        
+        body.dark-mode .modal-content {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .modal-header {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .modal-footer {
+            border-top-color: var(--border-dark);
+        }
+        
+        body.dark-mode .sidebar {
+            background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
+        }
+        
+        body.dark-mode .filter-btn {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border-color: var(--border-dark);
+        }
+        
+        body.dark-mode .filter-btn:hover,
+        body.dark-mode .filter-btn.active {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+        
+        body.dark-mode .scheduled-ride {
+            background-color: #2a2319;
+            border-left: 4px solid var(--secondary);
+        }
+        
+        body.dark-mode .upcoming-scheduled {
+            background-color: #1a2a1f;
+            border-left: 4px solid #28a745;
+        }
+        
+        body.dark-mode .near-cancel {
+            background-color: #2a1a1a;
+            border-left: 4px solid #dc3545;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { background-color: #2a1a1a; }
+            50% { background-color: #3a1a1a; }
+            100% { background-color: #2a1a1a; }
+        }
+        
+        body.dark-mode .no-rides {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .form-control {
+            background-color: var(--bg-dark);
+            border-color: var(--border-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .form-control:focus {
+            background-color: var(--bg-dark);
+            border-color: var(--primary);
+            color: var(--text-dark-mode);
+            box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
+        }
+        
+        body.dark-mode .btn-outline-secondary {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border-color: var(--border-dark);
+        }
+        
+        body.dark-mode .btn-outline-secondary:hover {
+            background-color: var(--border-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        /* UPDATED: Non-scrollable Sidebar Styles */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
             height: 100vh;
             position: fixed;
-            overflow-y: auto;
-            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
-            z-index: 1000;
-            transition: var(--transition);
             display: flex;
             flex-direction: column;
+            z-index: 1000;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+            overflow: hidden; /* Prevents scrolling */
         }
         
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .sidebar-header h2 {
@@ -374,6 +642,7 @@ function isNearAutoCancel($automatic_cancel_time) {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .user-avatar {
@@ -412,14 +681,16 @@ function isNearAutoCancel($automatic_cancel_time) {
         }
         
         .sidebar-nav {
-            padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
+            overflow: hidden; /* Prevents scrolling */
         }
         
         .nav-main {
             flex: 1;
+            overflow-y: auto; /* Allow scrolling only in nav area if needed */
+            min-height: 0; /* Important for flex scrolling */
         }
         
         .nav-item {
@@ -455,11 +726,15 @@ function isNearAutoCancel($automatic_cancel_time) {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
+            flex-shrink: 0;
         }
         
         .sidebar-footer {
             padding: 20px;
             width: 100%;
+            flex-shrink: 0; /* Prevent shrinking */
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            margin-top: auto;
         }
         
         /* Main Content */
@@ -468,6 +743,261 @@ function isNearAutoCancel($automatic_cancel_time) {
             width: calc(100% - var(--sidebar-width));
             padding: 30px;
             transition: var(--transition);
+            min-height: 100vh;
+        }
+        
+        /* Notification Button Styles (Added from Report.php) */
+        .notification-btn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            color: var(--primary);
+            cursor: pointer;
+            transition: var(--transition);
+            z-index: 100;
+        }
+        
+        .notification-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .notification-badge {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            background: #dc3545;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        /* Notification Panel Styles (Added from Report.php) */
+        .notification-panel {
+            position: absolute;
+            top: 90px;
+            right: 30px;
+            width: 400px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            max-height: 500px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+        }
+        
+        .notification-panel.active {
+            display: flex;
+        }
+        
+        .notification-header {
+            padding: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        .notification-header h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .notification-action-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .notification-action-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+        
+        .notification-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 350px;
+        }
+        
+        .notification-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            gap: 12px;
+            transition: background 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        
+        .notification-item:hover {
+            background: #f8fafc;
+        }
+        
+        .notification-item.unread {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        .notification-item.unread::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: var(--primary);
+        }
+        
+        .notification-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
+        .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+        
+        .notification-content {
+            flex: 1;
+        }
+        
+        .notification-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+        
+        .notification-message {
+            color: var(--gray);
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        
+        .notification-time {
+            font-size: 11px;
+            color: var(--gray);
+            margin-top: 4px;
+        }
+        
+        .notification-footer {
+            padding: 15px 20px;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        
+        .view-all-btn {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .view-all-btn:hover {
+            color: var(--primary-dark);
+        }
+        
+        .no-notifications {
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--gray);
+        }
+        
+        .no-notifications i {
+            font-size: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+        
+        /* Dark mode styles for notifications */
+        body.dark-mode .notification-btn {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .notification-badge {
+            background: #dc3545;
+            color: white;
+        }
+        
+        body.dark-mode .notification-panel {
+            background: var(--bg-card-dark);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .notification-header {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        body.dark-mode .notification-item {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .notification-item:hover {
+            background: var(--bg-dark);
+        }
+        
+        body.dark-mode .notification-item.unread {
+            background: rgba(59, 130, 246, 0.1);
+        }
+        
+        body.dark-mode .notification-title {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .notification-message {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .notification-time {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .notification-footer {
+            border-top-color: var(--border-dark);
         }
         
         /* Enhanced Page Header */
@@ -673,7 +1203,6 @@ function isNearAutoCancel($automatic_cancel_time) {
             margin: 0;
             font-size: 0.9rem;
         }
-        
         
         .ride-price {
             font-weight: 700;
@@ -947,6 +1476,7 @@ function isNearAutoCancel($automatic_cancel_time) {
             .main-content {
                 width: 100%;
                 margin-left: 0;
+                padding: 15px;
             }
             
             .main-content.active {
@@ -957,20 +1487,17 @@ function isNearAutoCancel($automatic_cancel_time) {
             #sidebarToggle {
                 display: block;
                 position: fixed;
-                top: 20px;
-                left: 20px;
+                top: 15px;
+                left: 15px;
                 z-index: 1100;
                 background: var(--primary);
                 color: white;
                 border: none;
-                padding: 10px;
+                padding: 8px;
                 border-radius: var(--element-radius);
-                box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
                 transition: var(--transition);
-            }
-            
-            #sidebarToggle:hover {
-                background: var(--primary-dark);
+                font-size: 0.9rem;
             }
             
             .history-filters {
@@ -995,16 +1522,21 @@ function isNearAutoCancel($automatic_cancel_time) {
                 justify-content: flex-start;
                 width: 100%;
             }
-        }
-        
-        @media (min-width: 993px) {
-            #sidebarToggle {
-                display: none;
+            
+            /* Notification panel responsive */
+            .notification-panel {
+                width: 350px;
+                right: 20px;
             }
         }
         
-        /* Responsive adjustments for page header */
         @media (max-width: 768px) {
+            .notification-panel {
+                width: 300px;
+                right: 10px;
+                top: 80px;
+            }
+            
             .page-header {
                 padding: 20px;
                 text-align: center;
@@ -1025,6 +1557,12 @@ function isNearAutoCancel($automatic_cancel_time) {
             
             .stats-grid {
                 grid-template-columns: 1fr;
+            }
+        }
+        
+        @media (min-width: 993px) {
+            #sidebarToggle {
+                display: none;
             }
         }
     </style>
@@ -1052,12 +1590,12 @@ function isNearAutoCancel($automatic_cancel_time) {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="../1homepage/homepage.php" class="nav-link">
+                    <a href="../1homepage/homepage.php" class="nav-link ">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="Map.php" class="nav-link ">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
@@ -1069,6 +1607,11 @@ function isNearAutoCancel($automatic_cancel_time) {
                 <div class="nav-item">
                     <a href="Profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="Report.php" class="nav-link">
+                        <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
             </div>
@@ -1102,6 +1645,100 @@ function isNearAutoCancel($automatic_cancel_time) {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
+        
+        <!-- Notification Button (Added from Report.php) -->
+        <div class="notification-btn" id="notificationBtn">
+            <i class="fas fa-bell"></i>
+            <?php if ($unread_notifications_count > 0): ?>
+                <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
+            <?php endif; ?>
+        </div>
+        
+        <!-- Notification Panel (Added from Report.php) -->
+        <div class="notification-panel" id="notificationPanel">
+            <div class="notification-header">
+                <h3>Notifications</h3>
+                <div class="notification-actions">
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="mark_all_read" class="notification-action-btn" title="Mark all as read">
+                            <i class="fas fa-check-double"></i>
+                        </button>
+                    </form>
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="clear_all_notifications" class="notification-action-btn" title="Clear all" onclick="return confirm('Are you sure you want to clear all notifications?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="notification-list">
+                <?php if (count($recent_notifications) > 0): ?>
+                    <?php foreach ($recent_notifications as $notification): ?>
+                        <div class="notification-item <?php echo $notification['is_read'] == 0 ? 'unread' : ''; ?>">
+                            <div class="notification-icon <?php echo $notification['type']; ?>">
+                                <?php 
+                                switch($notification['type']) {
+                                    case 'success':
+                                        echo '<i class="fas fa-check-circle"></i>';
+                                        break;
+                                    case 'warning':
+                                        echo '<i class="fas fa-exclamation-triangle"></i>';
+                                        break;
+                                    case 'danger':
+                                        echo '<i class="fas fa-exclamation-circle"></i>';
+                                        break;
+                                    default:
+                                        echo '<i class="fas fa-info-circle"></i>';
+                                }
+                                ?>
+                            </div>
+                            <div class="notification-content">
+                                <div class="notification-title"><?php echo htmlspecialchars($notification['title']); ?></div>
+                                <div class="notification-message"><?php echo htmlspecialchars($notification['message']); ?></div>
+                                <div class="notification-time">
+                                    <?php 
+                                    $time_ago = '';
+                                    $created = strtotime($notification['created_at']);
+                                    $now = time();
+                                    $diff = $now - $created;
+                                    
+                                    if ($diff < 60) {
+                                        $time_ago = 'Just now';
+                                    } elseif ($diff < 3600) {
+                                        $time_ago = floor($diff / 60) . ' min ago';
+                                    } elseif ($diff < 86400) {
+                                        $time_ago = floor($diff / 3600) . ' hour ago';
+                                    } else {
+                                        $time_ago = floor($diff / 86400) . ' day ago';
+                                    }
+                                    echo $time_ago;
+                                    ?>
+                                </div>
+                            </div>
+                            <?php if ($notification['is_read'] == 0): ?>
+                                <form method="POST" style="display: inline;">
+                                    <input type="hidden" name="notification_id" value="<?php echo $notification['id']; ?>">
+                                    <button type="submit" name="mark_as_read" class="notification-action-btn" title="Mark as read">
+                                        <i class="fas fa-circle" style="font-size: 8px; color: var(--primary);"></i>
+                                    </button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div class="no-notifications">
+                        <i class="fas fa-bell-slash"></i>
+                        <h3>No Notifications</h3>
+                        <p>You're all caught up!</p>
+                    </div>
+                <?php endif; ?>
+            </div>
+            
+            <div class="notification-footer">
+                <a href="#" class="view-all-btn" onclick="return false;">View All Notifications</a>
+            </div>
+        </div>
         
         <!-- Enhanced Page Header -->
         <div class="page-header">
@@ -1307,16 +1944,8 @@ function isNearAutoCancel($automatic_cancel_time) {
                                         </button>
                                     <?php endif; ?>
                                     
-                                    <!-- Delete Button - Not available for completed rides -->
-                                    <?php if ($ride['booking_status'] !== 'completed'): ?>
-                                        <form method="POST" class="d-inline">
-                                            <input type="hidden" name="booking_id" value="<?php echo $ride['booking_id']; ?>">
-                                            <button type="submit" name="delete_ride" class="btn btn-outline-secondary btn-sm" 
-                                                    onclick="return confirm('Are you sure you want to delete this ride from your history? This action cannot be undone.')">
-                                                <i class="fas fa-trash me-1"></i> Delete
-                                            </button>
-                                        </form>
-                                    <?php endif; ?>
+                                    <!-- Delete Button - REMOVED THIS SECTION -->
+                                    
                                 </div>
                             </div>
                             <div>
@@ -1494,9 +2123,7 @@ function isNearAutoCancel($automatic_cancel_time) {
                     case 'cancel_ride':
                         message = 'Are you sure you want to cancel this ride?';
                         break;
-                    case 'delete_ride':
-                        message = 'Are you sure you want to delete this ride from your history? This action cannot be undone.';
-                        break;
+                    // REMOVED: delete_ride case
                 }
                 
                 if (message && !confirm(message)) {
@@ -1557,6 +2184,17 @@ function isNearAutoCancel($automatic_cancel_time) {
                     return false;
                 }
             });
+            
+            // Dark Mode Functionality
+            const body = $('body');
+            
+            // Check for saved dark mode preference
+            const isDarkMode = localStorage.getItem('darkMode') === 'true';
+            
+            // Apply dark mode if previously enabled
+            if (isDarkMode) {
+                body.addClass('dark-mode');
+            }
         });
         
         // Function to open rating modal
@@ -1577,6 +2215,27 @@ function isNearAutoCancel($automatic_cancel_time) {
             
             $('#ratingModal').modal('show');
         }
+        
+        // Notification Panel Toggle (Added from Report.php)
+        const notificationBtn = document.getElementById('notificationBtn');
+        const notificationPanel = document.getElementById('notificationPanel');
+
+        notificationBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            notificationPanel.classList.toggle('active');
+        });
+
+        // Close notification panel when clicking outside
+        document.addEventListener('click', function(e) {
+            if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+                notificationPanel.classList.remove('active');
+            }
+        });
+
+        // Prevent panel from closing when clicking inside it
+        notificationPanel.addEventListener('click', function(e) {
+            e.stopPropagation();
+        });
     </script>
 </body>
 </html>

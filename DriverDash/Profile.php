@@ -16,6 +16,9 @@ $db_pass = '';
 // Initialize variables
 $success_message = '';
 $error_message = '';
+$unread_notifications_count = 0;
+$recent_notifications = [];
+$online_status = 0; // Added online status variable
 
 // File upload configuration
 $upload_dir = "uploads/drivers/";
@@ -39,6 +42,9 @@ try {
     if (!$driver) {
         throw new Exception("Driver information not found.");
     }
+    
+    // Get the current online status
+    $online_status = $driver['online_status'] ?? 0;
     
     // Get driver stats
     $total_rides_stmt = $conn->prepare("
@@ -77,6 +83,76 @@ try {
     $total_ratings = $rating_stats['total_ratings'] ?? 0;
     $total_completed_rides = $rating_stats['total_completed_rides'] ?? 0;
     $rating_percentage = $total_completed_rides > 0 ? ($total_ratings / $total_completed_rides) * 100 : 0;
+    
+    // Create notifications table if it doesn't exist
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS driver_notifications (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            driver_id INT NOT NULL,
+            title VARCHAR(255) NOT NULL,
+            message TEXT NOT NULL,
+            type VARCHAR(50) DEFAULT 'info',
+            related_report_id INT DEFAULT NULL,
+            is_read TINYINT(1) DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_driver_id (driver_id),
+            INDEX idx_is_read (is_read),
+            FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
+        )
+    ");
+    
+    // Get unread notifications count
+    $stmt = $conn->prepare("
+        SELECT COUNT(*) as count 
+        FROM driver_notifications 
+        WHERE driver_id = :driver_id 
+        AND is_read = 0
+    ");
+    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $result = $stmt->fetch(PDO::FETCH_ASSOC);
+    $unread_notifications_count = $result ? $result['count'] : 0;
+    
+    // Get recent notifications
+    $stmt = $conn->prepare("
+        SELECT * 
+        FROM driver_notifications 
+        WHERE driver_id = :driver_id 
+        ORDER BY created_at DESC 
+        LIMIT 10
+    ");
+    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    // Handle notification actions
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (isset($_POST['mark_all_read'])) {
+            $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE driver_id = :driver_id AND is_read = 0");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Profile.php");
+            exit();
+        }
+        
+        if (isset($_POST['mark_as_read'])) {
+            $notification_id = $_POST['notification_id'];
+            $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE id = :id AND driver_id = :driver_id");
+            $stmt->bindParam(':id', $notification_id);
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Profile.php");
+            exit();
+        }
+        
+        if (isset($_POST['clear_all_notifications'])) {
+            $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Profile.php");
+            exit();
+        }
+    }
     
     // Process form submission for profile update
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -117,8 +193,77 @@ try {
                     // Update driver data in memory
                     $driver['profile_picture'] = $destination;
                     $success_message = "Profile picture updated successfully!";
+                    
+                    // Create notification
+                    $notification_message = "Your profile picture has been updated successfully.";
+                    $stmt = $conn->prepare("
+                        INSERT INTO driver_notifications (driver_id, title, message, type, created_at)
+                        VALUES (:driver_id, 'Profile Updated', :message, 'success', NOW())
+                    ");
+                    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+                    $stmt->bindParam(':message', $notification_message);
+                    $stmt->execute();
                 } else {
                     $error_message = "Failed to upload profile picture.";
+                }
+            }
+        }
+        
+        // Handle license document upload
+        if (isset($_FILES['license_document']) && $_FILES['license_document']['error'] === UPLOAD_ERR_OK) {
+            $file = $_FILES['license_document'];
+            $file_type = $file['type'];
+            $file_size = $file['size'];
+            $file_tmp = $file['tmp_name'];
+            
+            // Validate file type
+            if (!in_array($file_type, $allowed_types)) {
+                if (empty($error_message)) {
+                    $error_message = "License document must be JPG, JPEG, PNG, or GIF (max 2MB).";
+                }
+            }
+            // Validate file size
+            elseif ($file_size > $max_size) {
+                if (empty($error_message)) {
+                    $error_message = "License file size must be less than 2MB.";
+                }
+            }
+            else {
+                // Generate unique filename for license
+                $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
+                $filename = 'license_' . $_SESSION['user_id'] . '_' . time() . '.' . $file_extension;
+                $destination = $upload_dir . $filename;
+                
+                // Move uploaded file
+                if (move_uploaded_file($file_tmp, $destination)) {
+                    // Delete old license document if exists
+                    if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
+                        unlink($driver['license_document']);
+                    }
+                    
+                    // Update database with new license document path
+                    $stmt = $conn->prepare("UPDATE drivers SET license_document = :license_document WHERE driver_id = :driver_id");
+                    $stmt->bindParam(':license_document', $destination);
+                    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+                    $stmt->execute();
+                    
+                    // Update driver data in memory
+                    $driver['license_document'] = $destination;
+                    $success_message = $success_message ? $success_message . " License document uploaded successfully!" : "License document uploaded successfully!";
+                    
+                    // Create notification
+                    $notification_message = "Your license document has been uploaded successfully.";
+                    $stmt = $conn->prepare("
+                        INSERT INTO driver_notifications (driver_id, title, message, type, created_at)
+                        VALUES (:driver_id, 'License Updated', :message, 'success', NOW())
+                    ");
+                    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+                    $stmt->bindParam(':message', $notification_message);
+                    $stmt->execute();
+                } else {
+                    if (empty($error_message)) {
+                        $error_message = "Failed to upload license document.";
+                    }
                 }
             }
         }
@@ -135,10 +280,44 @@ try {
             
             $driver['profile_picture'] = null;
             $success_message = "Profile picture removed successfully!";
+            
+            // Create notification
+            $notification_message = "Your profile picture has been removed.";
+            $stmt = $conn->prepare("
+                INSERT INTO driver_notifications (driver_id, title, message, type, created_at)
+                VALUES (:driver_id, 'Profile Picture Removed', :message, 'info', NOW())
+            ");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->bindParam(':message', $notification_message);
+            $stmt->execute();
+        }
+        
+        // Handle remove license request
+        if (isset($_POST['remove_license']) && $_POST['remove_license'] == '1') {
+            if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
+                unlink($driver['license_document']);
+            }
+            
+            $stmt = $conn->prepare("UPDATE drivers SET license_document = NULL WHERE driver_id = :driver_id");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            
+            $driver['license_document'] = null;
+            $success_message = "License document removed successfully!";
+            
+            // Create notification
+            $notification_message = "Your license document has been removed.";
+            $stmt = $conn->prepare("
+                INSERT INTO driver_notifications (driver_id, title, message, type, created_at)
+                VALUES (:driver_id, 'License Document Removed', :message, 'info', NOW())
+            ");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->bindParam(':message', $notification_message);
+            $stmt->execute();
         }
         
         // Handle other profile information update (only if no error from file upload)
-        if (empty($error_message) && !isset($_POST['remove_avatar'])) {
+        if (empty($error_message) && !isset($_POST['remove_avatar']) && !isset($_POST['remove_license'])) {
             $fname = $_POST['fname'] ?? '';
             $lname = $_POST['lname'] ?? '';
             $email = $_POST['email'] ?? '';
@@ -150,7 +329,12 @@ try {
             // Validate required fields
             if (empty($fname) || empty($lname) || empty($email)) {
                 $error_message = "First name, last name, and email are required fields.";
-            } else {
+            } 
+            // ADDED VALIDATION: Check if license number is provided but vehicle plate is empty
+            elseif (!empty($license_number) && empty($vehicle_plate)) {
+                $error_message = "Vehicle plate number is required when license number is provided.";
+            }
+            else {
                 try {
                     // Update driver information
                     $stmt = $conn->prepare("
@@ -182,6 +366,16 @@ try {
                         if (empty($success_message)) {
                             $success_message = "Profile updated successfully!";
                         }
+                        
+                        // Create notification
+                        $notification_message = "Your profile information has been updated successfully.";
+                        $stmt = $conn->prepare("
+                            INSERT INTO driver_notifications (driver_id, title, message, type, created_at)
+                            VALUES (:driver_id, 'Profile Information Updated', :message, 'success', NOW())
+                        ");
+                        $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+                        $stmt->bindParam(':message', $notification_message);
+                        $stmt->execute();
                     } else {
                         $error_message = "Error updating profile. Please try again.";
                     }
@@ -259,9 +453,10 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             display: flex;
             min-height: 100vh;
             color: var(--text-dark);
+            transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Sidebar Styles - Updated to match Map.php */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -272,6 +467,8 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             z-index: 1000;
             transition: var(--transition);
+            display: flex;
+            flex-direction: column;
         }
         
         .sidebar-header {
@@ -320,6 +517,18 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             object-fit: cover;
         }
         
+        .avatar-initials {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 2rem;
+            font-weight: bold;
+        }
+        
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
@@ -335,6 +544,13 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         
         .sidebar-nav {
             padding: 20px 0;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .nav-main {
+            flex: 1;
         }
         
         .nav-item {
@@ -374,9 +590,32 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         
         .sidebar-footer {
             padding: 20px;
-            position: absolute;
-            bottom: 0;
             width: 100%;
+        }
+        
+        /* Status indicators - Added to match Map.php */
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        
+        .status-online {
+            background-color: #28a745;
+        }
+        
+        .status-offline {
+            background-color: #dc3545;
+        }
+        
+        .driver-status {
+            display: flex;
+            align-items: center;
+            margin-top: 5px;
+            font-size: 0.9rem;
+            color: white;
         }
         
         /* Main Content */
@@ -385,6 +624,210 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             width: calc(100% - var(--sidebar-width));
             padding: 30px;
             transition: var(--transition);
+        }
+        
+        /* Notification Button */
+        .notification-btn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            color: var(--primary);
+            cursor: pointer;
+            transition: var(--transition);
+            z-index: 100;
+        }
+        
+        .notification-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .notification-badge {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            background: #dc3545;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        /* Notification Panel */
+        .notification-panel {
+            position: absolute;
+            top: 90px;
+            right: 30px;
+            width: 400px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            max-height: 500px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+        }
+        
+        .notification-panel.active {
+            display: flex;
+        }
+        
+        .notification-header {
+            padding: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        .notification-header h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .notification-action-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .notification-action-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+        
+        .notification-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 350px;
+        }
+        
+        .notification-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            gap: 12px;
+            transition: background 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        
+        .notification-item:hover {
+            background: #f8fafc;
+        }
+        
+        .notification-item.unread {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        .notification-item.unread::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: var(--primary);
+        }
+        
+        .notification-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
+        .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+        
+        .notification-content {
+            flex: 1;
+        }
+        
+        .notification-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+        
+        .notification-message {
+            color: var(--gray);
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        
+        .notification-time {
+            font-size: 11px;
+            color: var(--gray);
+            margin-top: 4px;
+        }
+        
+        .notification-footer {
+            padding: 15px 20px;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        
+        .view-all-btn {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .view-all-btn:hover {
+            color: var(--primary-dark);
+        }
+        
+        .no-notifications {
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--gray);
+        }
+        
+        .no-notifications i {
+            font-size: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
         }
         
         /* Enhanced Page Header */
@@ -511,24 +954,6 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             padding: 5px;
             font-size: 0.8rem;
             text-align: center;
-        }
-        
-        .avatar-image {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-        
-        .avatar-initials {
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-size: 2.5rem;
-            font-weight: bold;
         }
         
         .profile-info h2 {
@@ -754,7 +1179,65 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             background-color: var(--primary-dark);
         }
         
-        /* Responsive */
+        /* License Document Styles */
+        .license-document-section {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid var(--gray);
+        }
+        
+        .license-actions {
+            margin-top: 10px;
+        }
+        
+        .btn-license {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: var(--element-radius);
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: var(--transition);
+            margin: 5px;
+        }
+        
+        .btn-license:hover {
+            background-color: var(--primary-dark);
+        }
+        
+        .btn-remove-license {
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: var(--element-radius);
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: var(--transition);
+            margin: 5px;
+        }
+        
+        .btn-remove-license:hover {
+            background-color: #c0392b;
+        }
+        
+        .license-upload {
+            display: none;
+        }
+        
+        .license-document-preview {
+            margin-top: 15px;
+        }
+        
+        .license-document-preview img {
+            max-width: 200px;
+            max-height: 150px;
+            border-radius: var(--element-radius);
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
+        }
+        
+        /* Responsive - Updated to match Map.php */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
@@ -807,22 +1290,25 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             .profile-stats {
                 grid-template-columns: repeat(2, 1fr);
             }
+            
+            /* Notification Panel Responsive */
+            .notification-panel {
+                width: 350px;
+                right: 20px;
+            }
         }
         
-        @media (max-width: 576px) {
+        @media (max-width: 768px) {
             .profile-stats {
                 grid-template-columns: 1fr;
             }
-        }
-        
-        @media (min-width: 993px) {
-            #sidebarToggle {
-                display: none;
+            
+            .notification-panel {
+                width: 300px;
+                right: 10px;
+                top: 80px;
             }
-        }
-        
-        /* Responsive adjustments for page header */
-        @media (max-width: 768px) {
+            
             .page-header {
                 padding: 20px;
                 text-align: center;
@@ -841,10 +1327,16 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 display: none;
             }
         }
+        
+        @media (min-width: 993px) {
+            #sidebarToggle {
+                display: none;
+            }
+        }
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation -->
+    <!-- Sidebar Navigation - Updated to match Map.php -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -856,33 +1348,49 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 <?php if (!empty($driver['profile_picture'])): ?>
                     <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="Profile" class="avatar-image">
                 <?php else: ?>
-                    <span><?php echo getInitials($driver['full_name']); ?></span>
+                    <div class="avatar-initials" style="background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);">
+                        <span><?php echo getInitials($driver['full_name']); ?></span>
+                    </div>
                 <?php endif; ?>
             </div>
             <h4><?php echo htmlspecialchars($driver['full_name']); ?></h4>
             <p>"Safe driving is no accident"</p>
+            <!-- Driver Status Indicator - Only status indicator, no toggle -->
+            <div class="driver-status">
+                <span class="status-indicator <?php echo $online_status ? 'status-online' : 'status-offline'; ?>"></span>
+                <?php echo $online_status ? 'Online' : 'Offline'; ?>
+            </div>
         </div>
         
         <div class="sidebar-nav">
-            <div class="nav-item">
-                <a href="driverdashboard.php" class="nav-link">
-                    <i class="fas fa-tachometer-alt"></i> Dashboard
-                </a>
+            <div class="nav-main">
+                <div class="nav-item">
+                    <a href="driverdashboard.php" class="nav-link">
+                        <i class="fas fa-tachometer-alt"></i> Dashboard
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="Map.php" class="nav-link">
+                        <i class="fas fa-map-marker-alt"></i> Live Map
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="History.php" class="nav-link">
+                        <i class="fas fa-history"></i> History
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="Profile.php" class="nav-link active">
+                        <i class="fas fa-user"></i> Profile
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="driver_report.php" class="nav-link">
+                        <i class="fas fa-flag"></i> Report Passenger
+                    </a>
+                </div>
             </div>
-            <div class="nav-item">
-                <a href="History.php" class="nav-link">
-                    <i class="fas fa-history"></i> History
-                </a>
-            </div>
-            <div class="nav-item">
-                <a href="Profile.php" class="nav-link active">
-                    <i class="fas fa-user"></i> Profile
-                </a>
-            </div>
-        </div>
-        
-        <!-- Moved Settings and Logout to the bottom -->
-        <div class="sidebar-nav" style="margin-top: 45%; padding-bottom: 30px;">
+            
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
@@ -895,18 +1403,112 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-        </div>
-        
-        <div class="sidebar-footer">
-            <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2023</p>
+            
+            <div class="sidebar-footer">
+                <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
+            </div>
         </div>
     </nav>
 
     <!-- Main Content -->
     <div class="main-content">
-        <button id="sidebarToggle" class="btn">
+        <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
+        
+        <!-- Notification Button -->
+        <div class="notification-btn" id="notificationBtn">
+            <i class="fas fa-bell"></i>
+            <?php if ($unread_notifications_count > 0): ?>
+                <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
+            <?php endif; ?>
+        </div>
+        
+        <!-- Notification Panel -->
+        <div class="notification-panel" id="notificationPanel">
+            <div class="notification-header">
+                <h3>Driver Notifications</h3>
+                <div class="notification-actions">
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="mark_all_read" class="notification-action-btn" title="Mark all as read">
+                            <i class="fas fa-check-double"></i>
+                        </button>
+                    </form>
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="clear_all_notifications" class="notification-action-btn" title="Clear all" onclick="return confirm('Are you sure you want to clear all notifications?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="notification-list">
+                <?php if (count($recent_notifications) > 0): ?>
+                    <?php foreach ($recent_notifications as $notification): ?>
+                        <div class="notification-item <?php echo $notification['is_read'] == 0 ? 'unread' : ''; ?>">
+                            <div class="notification-icon <?php echo $notification['type']; ?>">
+                                <?php 
+                                switch($notification['type']) {
+                                    case 'success':
+                                        echo '<i class="fas fa-check-circle"></i>';
+                                        break;
+                                    case 'warning':
+                                        echo '<i class="fas fa-exclamation-triangle"></i>';
+                                        break;
+                                    case 'danger':
+                                        echo '<i class="fas fa-exclamation-circle"></i>';
+                                        break;
+                                    default:
+                                        echo '<i class="fas fa-info-circle"></i>';
+                                }
+                                ?>
+                            </div>
+                            <div class="notification-content">
+                                <div class="notification-title"><?php echo htmlspecialchars($notification['title']); ?></div>
+                                <div class="notification-message"><?php echo htmlspecialchars($notification['message']); ?></div>
+                                <div class="notification-time">
+                                    <?php 
+                                    $time_ago = '';
+                                    $created = strtotime($notification['created_at']);
+                                    $now = time();
+                                    $diff = $now - $created;
+                                    
+                                    if ($diff < 60) {
+                                        $time_ago = 'Just now';
+                                    } elseif ($diff < 3600) {
+                                        $time_ago = floor($diff / 60) . ' min ago';
+                                    } elseif ($diff < 86400) {
+                                        $time_ago = floor($diff / 3600) . ' hour ago';
+                                    } else {
+                                        $time_ago = floor($diff / 86400) . ' day ago';
+                                    }
+                                    echo $time_ago;
+                                    ?>
+                                </div>
+                            </div>
+                            <?php if ($notification['is_read'] == 0): ?>
+                                <form method="POST" style="display: inline;">
+                                    <input type="hidden" name="notification_id" value="<?php echo $notification['id']; ?>">
+                                    <button type="submit" name="mark_as_read" class="notification-action-btn" title="Mark as read">
+                                        <i class="fas fa-circle" style="font-size: 8px; color: var(--primary);"></i>
+                                    </button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div class="no-notifications">
+                        <i class="fas fa-bell-slash"></i>
+                        <h3>No Driver Notifications</h3>
+                        <p>You're all caught up!</p>
+                    </div>
+                <?php endif; ?>
+            </div>
+            
+            <div class="notification-footer">
+                <a href="driver_report.php" class="view-all-btn">View Driver Reports</a>
+            </div>
+        </div>
         
         <!-- Enhanced Page Header -->
         <div class="page-header">
@@ -1019,6 +1621,39 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                         <div class="form-group">
                             <label class="form-label">Driver's License Number</label>
                             <input type="text" class="form-control" name="license_number" value="<?php echo htmlspecialchars($driver['license_number'] ?? ''); ?>">
+                            
+                            <!-- License Document Upload Section -->
+                            <div class="license-document-section">
+                                <label class="form-label">License Document</label>
+                                <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 10px;">
+                                    Upload a clear photo of your driver's license (JPG, PNG, or GIF, max 2MB)
+                                </p>
+                                
+                                <div class="license-actions">
+                                    <input type="file" name="license_document" id="licenseUpload" class="license-upload" accept="image/*">
+                                    <button type="button" class="btn-license" onclick="document.getElementById('licenseUpload').click()">
+                                        <i class="fas fa-upload me-1"></i> Upload License
+                                    </button>
+                                    
+                                    <?php if (!empty($driver['license_document'])): ?>
+                                        <button type="button" class="btn-remove-license" onclick="removeLicense()">
+                                            <i class="fas fa-trash me-1"></i> Remove License
+                                        </button>
+                                    <?php endif; ?>
+                                </div>
+                                
+                                <?php if (!empty($driver['license_document'])): ?>
+                                    <div class="license-document-preview">
+                                        <p><strong>Uploaded License:</strong></p>
+                                        <a href="<?php echo htmlspecialchars($driver['license_document']); ?>" target="_blank">
+                                            <img src="<?php echo htmlspecialchars($driver['license_document']); ?>" alt="License Document" style="max-width: 200px;">
+                                        </a>
+                                        <p class="text-muted" style="font-size: 0.8rem; margin-top: 5px;">
+                                            Click image to view full size
+                                        </p>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     </div>
                     
@@ -1040,6 +1675,10 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                         <button type="submit" class="btn-primary">Save Changes</button>
                     </div>
                 </div>
+                
+                <!-- Hidden fields for remove actions -->
+                <input type="hidden" name="remove_avatar" id="removeAvatarInput" value="0">
+                <input type="hidden" name="remove_license" id="removeLicenseInput" value="0">
             </form>
         </div>
         
@@ -1126,23 +1765,48 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     $('#avatarForm').submit();
                 }
             });
+            
+            // Auto-submit form when license is selected
+            $('#licenseUpload').on('change', function() {
+                if (this.files && this.files[0]) {
+                    // Submit the form
+                    $(this).closest('form').submit();
+                }
+            });
+        });
+        
+        // Notification Panel Toggle
+        const notificationBtn = document.getElementById('notificationBtn');
+        const notificationPanel = document.getElementById('notificationPanel');
+
+        notificationBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            notificationPanel.classList.toggle('active');
+        });
+
+        // Close notification panel when clicking outside
+        document.addEventListener('click', function(e) {
+            if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+                notificationPanel.classList.remove('active');
+            }
+        });
+
+        // Prevent panel from closing when clicking inside it
+        notificationPanel.addEventListener('click', function(e) {
+            e.stopPropagation();
         });
         
         function removeAvatar() {
             if (confirm('Are you sure you want to remove your profile picture?')) {
-                // Create a hidden form to remove the avatar
-                const form = document.createElement('form');
-                form.method = 'POST';
-                form.action = '';
-                
-                const input = document.createElement('input');
-                input.type = 'hidden';
-                input.name = 'remove_avatar';
-                input.value = '1';
-                
-                form.appendChild(input);
-                document.body.appendChild(form);
-                form.submit();
+                document.getElementById('removeAvatarInput').value = '1';
+                document.forms[0].submit();
+            }
+        }
+        
+        function removeLicense() {
+            if (confirm('Are you sure you want to remove your license document?')) {
+                document.getElementById('removeLicenseInput').value = '1';
+                document.forms[0].submit();
             }
         }
     </script>

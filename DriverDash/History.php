@@ -21,6 +21,9 @@ $scheduled_rides = [];
 $all_rides = [];
 $error = '';
 $success = '';
+$unread_notifications_count = 0;
+$recent_notifications = [];
+$online_status = 0;
 
 // Get filter parameter
 $filter = isset($_GET['filter']) ? $_GET['filter'] : 'all';
@@ -39,27 +42,95 @@ try {
         throw new Exception("Driver information not found.");
     }
     
-    // Auto-cancel expired scheduled rides (24 hours after booking)
-    $current_datetime = date('Y-m-d H:i:s');
+    // Get the current online status
+    $online_status = $driver['online_status'] ?? 0;
+    
+    // Create notifications table if it doesn't exist
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS driver_notifications (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            driver_id INT NOT NULL,
+            title VARCHAR(255) NOT NULL,
+            message TEXT NOT NULL,
+            type VARCHAR(50) DEFAULT 'info',
+            related_report_id INT DEFAULT NULL,
+            is_read TINYINT(1) DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_driver_id (driver_id),
+            INDEX idx_is_read (is_read),
+            FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
+        )
+    ");
+    
+    // Get unread notifications count
     $stmt = $conn->prepare("
-        UPDATE ride_bookings 
-        SET booking_status = 'cancelled', 
-            cancellation_reason = 'Automatically cancelled: 24-hour time limit expired'
+        SELECT COUNT(*) as count 
+        FROM driver_notifications 
         WHERE driver_id = :driver_id 
-        AND booking_status IN ('pending', 'accepted')
-        AND automatic_cancel_time IS NOT NULL 
-        AND automatic_cancel_time <= :current_datetime
+        AND is_read = 0
     ");
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
-    $stmt->bindParam(':current_datetime', $current_datetime);
     $stmt->execute();
+    $result = $stmt->fetch(PDO::FETCH_ASSOC);
+    $unread_notifications_count = $result ? $result['count'] : 0;
     
-    // Get all rides for driver with passenger information and ratings
+    // Get recent notifications
     $stmt = $conn->prepare("
-        SELECT rb.*, p.fname, p.lname, p.phone, p.profile_image
+        SELECT * 
+        FROM driver_notifications 
+        WHERE driver_id = :driver_id 
+        ORDER BY created_at DESC 
+        LIMIT 10
+    ");
+    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    // Handle notification actions
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (isset($_POST['mark_all_read'])) {
+            $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE driver_id = :driver_id AND is_read = 0");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=" . $filter);
+            exit();
+        }
+        
+        if (isset($_POST['mark_as_read'])) {
+            $notification_id = $_POST['notification_id'];
+            $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE id = :id AND driver_id = :driver_id");
+            $stmt->bindParam(':id', $notification_id);
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=" . $filter);
+            exit();
+        }
+        
+        if (isset($_POST['clear_all_notifications'])) {
+            $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
+            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: History.php?filter=" . $filter);
+            exit();
+        }
+    }
+    
+    // FIXED SQL Query: Get ALL rides for this driver
+    // We get rides in 3 different ways to ensure we catch everything:
+    // 1. Rides where driver_id matches (directly assigned)
+    // 2. Rides where driver was invited (from ride_invitations)
+    // 3. Use UNION to combine results
+    
+    $stmt = $conn->prepare("
+        SELECT DISTINCT rb.*, p.fname, p.lname, p.phone, p.profile_image
         FROM ride_bookings rb 
         JOIN passengers p ON rb.passenger_id = p.passenger_id 
         WHERE rb.driver_id = :driver_id 
+        OR rb.booking_id IN (
+            SELECT ri.booking_id 
+            FROM ride_invitations ri 
+            WHERE ri.driver_id = :driver_id
+        )
         ORDER BY 
             CASE 
                 WHEN rb.is_scheduled = 1 AND rb.booking_status = 'pending' THEN 1
@@ -89,7 +160,7 @@ try {
     });
     
     $scheduled_rides = array_filter($all_rides, function($ride) {
-        return $ride['is_scheduled'] == 1 && $ride['booking_status'] == 'pending';
+        return $ride['is_scheduled'] == 1 && in_array($ride['booking_status'], ['pending', 'accepted', 'in_progress']);
     });
     
     // Get driver stats with rating information
@@ -129,70 +200,6 @@ try {
     $total_ratings = $rating_stats['total_ratings'] ?? 0;
     $total_completed_rides = $rating_stats['total_completed_rides'] ?? 0;
     $rating_percentage = $total_completed_rides > 0 ? ($total_ratings / $total_completed_rides) * 100 : 0;
-    
-    // Handle ride actions
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        if (isset($_POST['accept_ride'])) {
-            $booking_id = $_POST['booking_id'];
-            
-            // Update ride booking status and assign to this driver
-            $stmt = $conn->prepare("UPDATE ride_bookings SET booking_status = 'accepted' WHERE booking_id = :booking_id AND booking_status = 'pending'");
-            $stmt->bindParam(':booking_id', $booking_id);
-            
-            if ($stmt->execute() && $stmt->rowCount() > 0) {
-                $success = "Ride accepted successfully!";
-            } else {
-                $error = "Failed to accept ride. The ride may have been taken by another driver.";
-            }
-        }
-        
-        if (isset($_POST['start_ride'])) {
-            $booking_id = $_POST['booking_id'];
-            
-            // Update ride status to in_progress and set pickup time
-            $stmt = $conn->prepare("UPDATE ride_bookings SET booking_status = 'in_progress', pickup_time = NOW() WHERE booking_id = :booking_id AND booking_status = 'accepted'");
-            $stmt->bindParam(':booking_id', $booking_id);
-            
-            if ($stmt->execute() && $stmt->rowCount() > 0) {
-                $success = "Ride started successfully!";
-            } else {
-                $error = "Failed to start ride. Please try again.";
-            }
-        }
-        
-        if (isset($_POST['complete_ride'])) {
-            $booking_id = $_POST['booking_id'];
-            
-            // Update ride status to completed and set completion time
-            $stmt = $conn->prepare("UPDATE ride_bookings SET booking_status = 'completed', completion_time = NOW() WHERE booking_id = :booking_id AND booking_status = 'in_progress'");
-            $stmt->bindParam(':booking_id', $booking_id);
-            
-            if ($stmt->execute() && $stmt->rowCount() > 0) {
-                $success = "Ride completed successfully!";
-            } else {
-                $error = "Failed to complete ride. Please try again.";
-            }
-        }
-                    
-        if (isset($_POST['reject_ride'])) {
-            $booking_id = $_POST['booking_id'];
-            
-            // Only reject if this driver was assigned
-            $stmt = $conn->prepare("UPDATE ride_bookings SET booking_status = 'cancelled', cancellation_reason = 'Driver rejected the ride' WHERE booking_id = :booking_id AND driver_id = :driver_id");
-            $stmt->bindParam(':booking_id', $booking_id);
-            $stmt->bindParam(':driver_id', $_SESSION['user_id']);
-            
-            if ($stmt->execute() && $stmt->rowCount() > 0) {
-                $success = "Ride rejected successfully!";
-            } else {
-                $error = "Failed to reject ride. Please try again.";
-            }
-        }
-        
-        // Refresh the page to show updated status
-        header("Location: History.php?filter=" . $filter);
-        exit();
-    }
     
 } catch (PDOException $e) {
     $error = "Database error: " . $e->getMessage();
@@ -250,15 +257,6 @@ function isUpcomingScheduled($scheduled_time) {
     return $scheduled > $now;
 }
 
-// Function to check if ride is near auto-cancel time (within 1 hour)
-function isNearAutoCancel($automatic_cancel_time) {
-    if (empty($automatic_cancel_time)) return false;
-    $cancel_time = strtotime($automatic_cancel_time);
-    $current_time = time();
-    $time_diff = $cancel_time - $current_time;
-    return $time_diff > 0 && $time_diff <= 3600; // Within 1 hour
-}
-
 // Create full name from fname and lname
 if (!empty($driver['fname']) || !empty($driver['lname'])) {
     $driver['full_name'] = trim($driver['fname'] . ' ' . $driver['lname']);
@@ -305,9 +303,10 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             display: flex;
             min-height: 100vh;
             color: var(--text-dark);
+            transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Sidebar Styles - Updated to match Profile.php exactly */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -366,6 +365,18 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             width: 100%;
             height: 100%;
             object-fit: cover;
+        }
+        
+        .avatar-initials {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 2rem;
+            font-weight: bold;
         }
         
         .user-info h4 {
@@ -432,12 +443,241 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             width: 100%;
         }
         
+        /* Status indicators - Updated to match Profile.php */
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        
+        .status-online {
+            background-color: #28a745;
+        }
+        
+        .status-offline {
+            background-color: #dc3545;
+        }
+        
+        .driver-status {
+            display: flex;
+            align-items: center;
+            margin-top: 5px;
+            font-size: 0.9rem;
+            color: white;
+        }
+        
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
             width: calc(100% - var(--sidebar-width));
             padding: 30px;
             transition: var(--transition);
+        }
+        
+        /* Notification Button */
+        .notification-btn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            color: var(--primary);
+            cursor: pointer;
+            transition: var(--transition);
+            z-index: 100;
+        }
+        
+        .notification-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .notification-badge {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            background: #dc3545;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        /* Notification Panel */
+        .notification-panel {
+            position: absolute;
+            top: 90px;
+            right: 30px;
+            width: 400px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            max-height: 500px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+        }
+        
+        .notification-panel.active {
+            display: flex;
+        }
+        
+        .notification-header {
+            padding: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        .notification-header h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .notification-action-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .notification-action-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+        
+        .notification-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 350px;
+        }
+        
+        .notification-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            gap: 12px;
+            transition: background 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        
+        .notification-item:hover {
+            background: #f8fafc;
+        }
+        
+        .notification-item.unread {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        .notification-item.unread::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: var(--primary);
+        }
+        
+        .notification-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
+        .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+        
+        .notification-content {
+            flex: 1;
+        }
+        
+        .notification-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+        
+        .notification-message {
+            color: var(--gray);
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        
+        .notification-time {
+            font-size: 11px;
+            color: var(--gray);
+            margin-top: 4px;
+        }
+        
+        .notification-footer {
+            padding: 15px 20px;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        
+        .view-all-btn {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .view-all-btn:hover {
+            color: var(--primary-dark);
+        }
+        
+        .no-notifications {
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--gray);
+        }
+        
+        .no-notifications i {
+            font-size: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
         }
         
         /* Enhanced Page Header */
@@ -520,7 +760,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         .stat-card {
             background: white;
             border-radius: var(--card-radius);
-            padding: 20px;
+            padding: 10px;
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
             display: flex;
             align-items: center;
@@ -620,18 +860,6 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background: #f8fff9;
         }
         
-        .near-cancel {
-            background-color: #fff5f5;
-            border-left: 4px solid #dc3545;
-            animation: pulse 2s infinite;
-        }
-        
-        @keyframes pulse {
-            0% { background-color: #fff5f5; }
-            50% { background-color: #ffe6e6; }
-            100% { background-color: #fff5f5; }
-        }
-        
         .ride-details h5 {
             font-weight: 600;
             margin-bottom: 5px;
@@ -711,17 +939,6 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             font-size: 0.9rem;
         }
         
-        .cancel-warning {
-            color: #dc3545;
-            font-weight: 600;
-            font-size: 0.8rem;
-            background: #ffe6e6;
-            padding: 4px 8px;
-            border-radius: 8px;
-            margin-top: 5px;
-            display: inline-block;
-        }
-        
         .card {
             border: none;
             border-radius: var(--card-radius);
@@ -748,7 +965,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding: 20px;
         }
         
-        /* Action Buttons */
+        /* Action Buttons - REMOVED FROM HISTORY */
         .btn-primary {
             background-color: var(--primary);
             border-color: var(--primary);
@@ -900,6 +1117,11 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 background: var(--primary-dark);
             }
             
+            .notification-panel {
+                width: 350px;
+                right: 20px;
+            }
+            
             .history-filters {
                 flex-direction: column;
             }
@@ -924,14 +1146,13 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             }
         }
         
-        @media (min-width: 993px) {
-            #sidebarToggle {
-                display: none;
-            }
-        }
-        
-        /* Responsive adjustments for page header */
         @media (max-width: 768px) {
+            .notification-panel {
+                width: 300px;
+                right: 10px;
+                top: 80px;
+            }
+            
             .page-header {
                 padding: 20px;
                 text-align: center;
@@ -954,10 +1175,16 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 grid-template-columns: 1fr;
             }
         }
+        
+        @media (min-width: 993px) {
+            #sidebarToggle {
+                display: none;
+            }
+        }
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation -->
+    <!-- Sidebar Navigation - Updated to match Profile.php exactly -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -969,11 +1196,18 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <?php if (!empty($driver['profile_picture'])): ?>
                     <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="Profile" class="avatar-image">
                 <?php else: ?>
-                    <span><?php echo getInitials($driver['full_name']); ?></span>
+                    <div class="avatar-initials" style="background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);">
+                        <span><?php echo getInitials($driver['full_name']); ?></span>
+                    </div>
                 <?php endif; ?>
             </div>
             <h4><?php echo htmlspecialchars($driver['full_name']); ?></h4>
             <p>"Safe driving is no accident"</p>
+            <!-- Driver Status Indicator - Updated to match Profile.php exactly -->
+            <div class="driver-status">
+                <span class="status-indicator <?php echo $online_status ? 'status-online' : 'status-offline'; ?>"></span>
+                <?php echo $online_status ? 'Online' : 'Offline'; ?>
+            </div>
         </div>
         
         <div class="sidebar-nav">
@@ -981,6 +1215,11 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <div class="nav-item">
                     <a href="driverdashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="Map.php" class="nav-link">
+                        <i class="fas fa-map-marker-alt"></i> Live Map
                     </a>
                 </div>
                 <div class="nav-item">
@@ -993,6 +1232,11 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
+                <div class="nav-item">
+                    <a href="driver_report.php" class="nav-link">
+                        <i class="fas fa-flag"></i> Report Passenger
+                    </a>
+                </div>
             </div>
             
             <div class="sidebar-divider"></div>
@@ -1003,7 +1247,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 </a>
             </div>
             <div class="nav-item">
-                <a href="../logout.php" class="nav-link" data-bs-toggle="modal" data-bs-target="#logoutModal">
+                <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#logoutModal">
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
@@ -1016,347 +1260,404 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
 
     <!-- Main Content -->
     <div class="main-content">
-        <button id="sidebarToggle" class="btn">
+        <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
         
-        <!-- Enhanced Page Header -->
-        <div class="page-header">
-            <h1>Ride History</h1>
-            <p>Review your past trips and manage current requests</p>
-            <div class="welcome-badge">
-                <i class="fas fa-receipt"></i> <?php echo count($all_rides); ?> Total Rides
-            </div>
+        <!-- Notification Button -->
+        <div class="notification-btn" id="notificationBtn">
+            <i class="fas fa-bell"></i>
+            <?php if ($unread_notifications_count > 0): ?>
+                <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
+            <?php endif; ?>
         </div>
         
-        <!-- Display success/error messages -->
-        <?php if (!empty($success)): ?>
-            <div class="alert alert-success alert-dismissible fade show" role="alert">
-                <?php echo $success; ?>
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-            </div>
-        <?php endif; ?>
-        
-        <?php if (!empty($error)): ?>
-            <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                <?php echo $error; ?>
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-            </div>
-        <?php endif; ?>
-        
-        <div class="stats-grid">
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <i class="fas fa-motorcycle"></i>
-                </div>
-                <div class="stat-info">
-                    <h3><?php echo $total_rides; ?></h3>
-                    <p>Total Rides</p>
+        <!-- Notification Panel -->
+        <div class="notification-panel" id="notificationPanel">
+            <div class="notification-header">
+                <h3>Driver Notifications</h3>
+                <div class="notification-actions">
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="mark_all_read" class="notification-action-btn" title="Mark all as read">
+                            <i class="fas fa-check-double"></i>
+                        </button>
+                    </form>
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="clear_all_notifications" class="notification-action-btn" title="Clear all" onclick="return confirm('Are you sure you want to clear all notifications?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
                 </div>
             </div>
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <i class="fas fa-money-bill-wave"></i>
-                </div>
-                <div class="stat-info">
-                    <h3>₱<?php echo number_format($total_earnings, 2); ?></h3>
-                    <p>Total Earnings</p>
-                </div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <i class="fas fa-star"></i>
-                </div>
-                <div class="stat-info">
-                    <h3><?php echo number_format($avg_rating, 1); ?></h3>
-                    <p>Average Rating</p>
-                    <small><?php echo $total_ratings; ?> ratings</small>
-                </div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <i class="fas fa-percentage"></i>
-                </div>
-                <div class="stat-info">
-                    <h3><?php echo number_format($rating_percentage, 0); ?>%</h3>
-                    <p>Rating Rate</p>
-                    <small><?php echo $total_ratings; ?>/<?php echo $total_completed_rides; ?> rated</small>
-                </div>
-            </div>
-        </div>
-        
-        <!-- Filter Buttons -->
-        <div class="history-filters">
-            <a href="History.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
-                <i class="fas fa-list me-2"></i>All Rides
-            </a>
-            <a href="History.php?filter=active" class="filter-btn <?php echo $filter === 'active' ? 'active' : ''; ?>">
-                <i class="fas fa-clock me-2"></i>Active
-            </a>
-            <a href="History.php?filter=scheduled" class="filter-btn <?php echo $filter === 'scheduled' ? 'active' : ''; ?>">
-                <i class="fas fa-calendar-alt me-2"></i>Scheduled
-            </a>
-            <a href="History.php?filter=completed" class="filter-btn <?php echo $filter === 'completed' ? 'active' : ''; ?>">
-                <i class="fas fa-check-circle me-2"></i>Completed
-            </a>
-            <a href="History.php?filter=cancelled" class="filter-btn <?php echo $filter === 'cancelled' ? 'active' : ''; ?>">
-                <i class="fas fa-times-circle me-2"></i>Cancelled
-            </a>
-        </div>
-
-        <!-- Ride List based on filter -->
-        <?php 
-        $rides_to_show = [];
-        $card_title = '';
-        
-        switch ($filter) {
-            case 'active':
-                $rides_to_show = $pending_rides;
-                $card_title = 'Active Ride Requests';
-                break;
-            case 'scheduled':
-                $rides_to_show = $scheduled_rides;
-                $card_title = 'Scheduled Rides';
-                break;
-            case 'completed':
-                $rides_to_show = $completed_rides;
-                $card_title = 'Completed Rides';
-                break;
-            case 'cancelled':
-                $rides_to_show = $cancelled_rides;
-                $card_title = 'Cancelled Rides';
-                break;
-            default:
-                $rides_to_show = $all_rides;
-                $card_title = 'All Rides';
-                break;
-        }
-        ?>
-
-        <div class="card">
-            <div class="card-header">
-                <?php echo $card_title; ?>
-                <span class="badge bg-primary ms-2"><?php echo count($rides_to_show); ?></span>
-            </div>
-            <div class="card-body">
-                <?php if (count($rides_to_show) > 0): ?>
-                    <?php foreach ($rides_to_show as $ride): ?>
-                        <?php 
-                        $is_scheduled = $ride['is_scheduled'] == 1;
-                        $is_upcoming = $is_scheduled && isUpcomingScheduled($ride['scheduled_time']);
-                        $is_near_cancel = isNearAutoCancel($ride['automatic_cancel_time']);
-                        $item_class = $is_scheduled ? 'scheduled-ride' : '';
-                        $item_class .= $is_upcoming ? ' upcoming-scheduled' : '';
-                        $item_class .= $is_near_cancel ? ' near-cancel' : '';
-                        ?>
-                        <div class="history-item <?php echo $item_class; ?>">
-                            <div class="ride-details">
-                                <h5>
-                                    <?php echo htmlspecialchars($ride['pickup_location']); ?> to <?php echo htmlspecialchars($ride['dropoff_location']); ?>
-                                    <?php if ($is_scheduled): ?>
-                                        <span class="scheduled-badge">
-                                            <i class="fas fa-clock me-1"></i>Scheduled
-                                        </span>
-                                    <?php endif; ?>
-                                </h5>
-                                <div class="ride-status <?php echo getStatusBadgeClass($ride['booking_status']); ?>">
-                                    <?php echo getStatusText($ride['booking_status']); ?>
-                                </div>
-                                <p>
-                                    <i class="fas fa-clock me-2"></i>
-                                    <?php if ($is_scheduled && !empty($ride['scheduled_time'])): ?>
-                                        <span class="<?php echo $is_upcoming ? 'upcoming-time' : 'scheduled-time'; ?>">
-                                            <i class="fas fa-calendar me-1"></i><?php echo formatScheduledTime($ride['scheduled_time']); ?>
-                                        </span>
-                                    <?php else: ?>
-                                        <?php echo date('M j, Y g:i A', strtotime($ride['booking_time'])); ?>
-                                    <?php endif; ?>
-                                </p>
-                                <p>
-                                    <small>Passenger: <?php echo htmlspecialchars($ride['fname'] . ' ' . $ride['lname']); ?></small>
-                                    <?php if (!empty($ride['phone'])): ?>
-                                        <br><small>Phone: <?php echo htmlspecialchars($ride['phone']); ?></small>
-                                    <?php endif; ?>
-                                </p>
-                                
-                                <!-- Show passenger rating for completed rides -->
-                                <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
-                                    <p>
-                                        <small>Passenger Rating: 
-                                            <?php
-                                            $rating = $ride['rating'];
-                                            $fullStars = floor($rating);
-                                            $hasHalfStar = ($rating - $fullStars) >= 0.5;
-                                            
-                                            for ($i = 1; $i <= 5; $i++): 
-                                                if ($i <= $fullStars): ?>
-                                                    <i class="fas fa-star text-warning" style="font-size: 0.8rem;"></i>
-                                                <?php elseif ($i == $fullStars + 1 && $hasHalfStar): ?>
-                                                    <i class="fas fa-star-half-alt text-warning" style="font-size: 0.8rem;"></i>
-                                                <?php else: ?>
-                                                    <i class="far fa-star text-warning" style="font-size: 0.8rem;"></i>
-                                                <?php endif;
-                                            endfor; ?>
-                                            <span class="ms-1">(<?php echo number_format($rating, 1); ?>)</span>
-                                        </small>
-                                    </p>
-                                    <?php if (!empty($ride['feedback'])): ?>
-                                        <p><small>Feedback: "<?php echo htmlspecialchars($ride['feedback']); ?>"</small></p>
-                                    <?php endif; ?>
-                                <?php elseif ($ride['booking_status'] === 'completed'): ?>
-                                    <p><small>Passenger Rating: <span class="text-muted">Not rated yet</span></small></p>
-                                <?php endif; ?>
-                                
-                                <!-- Show auto-cancel warning -->
-                                <?php if ($is_near_cancel): ?>
-                                    <div class="cancel-warning">
-                                        <i class="fas fa-exclamation-triangle me-1"></i>
-                                        This ride will be automatically cancelled in less than 1 hour
-                                    </div>
-                                <?php endif; ?>
-                                
-                                <!-- Action Buttons -->
-                                <?php if (in_array($ride['booking_status'], ['pending', 'accepted', 'in_progress'])): ?>
-                                <div class="action-buttons">
-                                    <?php if ($ride['booking_status'] === 'pending'): ?>
-                                        <form method="POST" style="display:inline;">
-                                            <input type="hidden" name="booking_id" value="<?php echo $ride['booking_id']; ?>">
-                                            <button type="submit" name="accept_ride" class="btn btn-success btn-sm">
-                                                <i class="fas fa-check me-1"></i>Accept
-                                            </button>
-                                        </form>
-                                        <form method="POST" style="display:inline;">
-                                            <input type="hidden" name="booking_id" value="<?php echo $ride['booking_id']; ?>">
-                                            <button type="submit" name="reject_ride" class="btn btn-danger btn-sm">
-                                                <i class="fas fa-times me-1"></i>Reject
-                                            </button>
-                                        </form>
-                                    <?php elseif ($ride['booking_status'] === 'accepted'): ?>
-                                        <form method="POST" style="display:inline;">
-                                            <input type="hidden" name="booking_id" value="<?php echo $ride['booking_id']; ?>">
-                                            <button type="submit" name="start_ride" class="btn btn-primary btn-sm">
-                                                <i class="fas fa-play me-1"></i>Start Ride
-                                            </button>
-                                        </form>
-                                    <?php elseif ($ride['booking_status'] === 'in_progress'): ?>
-                                        <form method="POST" style="display:inline;">
-                                            <input type="hidden" name="booking_id" value="<?php echo $ride['booking_id']; ?>">
-                                            <button type="submit" name="complete_ride" class="btn btn-success btn-sm">
-                                                <i class="fas fa-flag-checkered me-1"></i>Complete
-                                            </button>
-                                        </form>
-                                    <?php endif; ?>
-                                </div>
-                                <?php endif; ?>
+            
+            <div class="notification-list">
+                <?php if (count($recent_notifications) > 0): ?>
+                    <?php foreach ($recent_notifications as $notification): ?>
+                        <div class="notification-item <?php echo $notification['is_read'] == 0 ? 'unread' : ''; ?>">
+                            <div class="notification-icon <?php echo $notification['type']; ?>">
+                                <?php 
+                                switch($notification['type']) {
+                                    case 'success':
+                                        echo '<i class="fas fa-check-circle"></i>';
+                                        break;
+                                    case 'warning':
+                                        echo '<i class="fas fa-exclamation-triangle"></i>';
+                                        break;
+                                    case 'danger':
+                                        echo '<i class="fas fa-exclamation-circle"></i>';
+                                        break;
+                                    default:
+                                        echo '<i class="fas fa-info-circle"></i>';
+                                }
+                                ?>
                             </div>
-                            <div>
-                                <div class="ride-price">₱<?php echo $ride['fare_amount']; ?></div>
-                                <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
-                                    <div class="ride-rating">
-                                        <i class="fas fa-star text-warning"></i>
-                                        <i class="fas fa-star text-warning"></i>
-                                        <i class="fas fa-star text-warning"></i>
-                                        <i class="fas fa-star text-warning"></i>
-                                        <i class="fas fa-star text-warning"></i>
-                                        <span class="ms-1">(<?php echo number_format($ride['rating'], 1); ?>)</span>
-                                    </div>
-                                <?php endif; ?>
+                            <div class="notification-content">
+                                <div class="notification-title"><?php echo htmlspecialchars($notification['title']); ?></div>
+                                <div class="notification-message"><?php echo htmlspecialchars($notification['message']); ?></div>
+                                <div class="notification-time">
+                                    <?php 
+                                    $time_ago = '';
+                                    $created = strtotime($notification['created_at']);
+                                    $now = time();
+                                    $diff = $now - $created;
+                                    
+                                    if ($diff < 60) {
+                                        $time_ago = 'Just now';
+                                    } elseif ($diff < 3600) {
+                                        $time_ago = floor($diff / 60) . ' min ago';
+                                    } elseif ($diff < 86400) {
+                                        $time_ago = floor($diff / 3600) . ' hour ago';
+                                    } else {
+                                        $time_ago = floor($diff / 86400) . ' day ago';
+                                    }
+                                    echo $time_ago;
+                                    ?>
+                                </div>
                             </div>
+                            <?php if ($notification['is_read'] == 0): ?>
+                                <form method="POST" style="display: inline;">
+                                    <input type="hidden" name="notification_id" value="<?php echo $notification['id']; ?>">
+                                    <button type="submit" name="mark_as_read" class="notification-action-btn" title="Mark as read">
+                                        <i class="fas fa-circle" style="font-size: 8px; color: var(--primary);"></i>
+                                    </button>
+                                </form>
+                            <?php endif; ?>
                         </div>
                     <?php endforeach; ?>
                 <?php else: ?>
-                    <div class="no-rides">
-                        <i class="fas fa-history text-muted"></i>
-                        <h4 class="mt-3">No rides found</h4>
-                        <p>There are no <?php echo $filter; ?> rides in your history.</p>
+                    <div class="no-notifications">
+                        <i class="fas fa-bell-slash"></i>
+                        <h3>No Driver Notifications</h3>
+                        <p>You're all caught up!</p>
                     </div>
                 <?php endif; ?>
-            </div>
-        </div>
-    </div>
-
-    <!-- Logout Confirmation Modal -->
-    <div class="modal fade" id="logoutModal" tabindex="-1" aria-labelledby="logoutModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="logoutModalLabel">Confirm Logout</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-                <div class="modal-body">
-                    <p>Are you sure you want to logout from your account?</p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-cancel" data-bs-dismiss="modal">Cancel</button>
-                    <a href="../logout.php" class="btn btn-logout">Logout</a>
+                
+                <div class="notification-footer">
+                    <a href="driver_report.php" class="view-all-btn">View Driver Reports</a>
                 </div>
             </div>
-        </div>
-    </div>
+            
+            <!-- Enhanced Page Header -->
+            <div class="page-header">
+                <h1>Ride History</h1>
+                <p>Review your past trips and manage current requests</p>
+                <div class="welcome-badge">
+                    <i class="fas fa-receipt"></i> <?php echo count($all_rides); ?> Total Rides
+                </div>
+            </div>
+            
+            <!-- Display success/error messages -->
+            <?php if (!empty($success)): ?>
+                <div class="alert alert-success alert-dismissible fade show" role="alert">
+                    <?php echo $success; ?>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            <?php endif; ?>
+            
+            <?php if (!empty($error)): ?>
+                <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                    <?php echo $error; ?>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            <?php endif; ?>
+            
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-icon">
+                        <i class="fas fa-motorcycle"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3><?php echo $total_rides; ?></h3>
+                        <p>Total Rides</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">
+                        <i class="fas fa-money-bill-wave"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3>₱<?php echo number_format($total_earnings, 2); ?></h3>
+                        <p>Total Earnings</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">
+                        <i class="fas fa-star"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3><?php echo number_format($avg_rating, 1); ?></h3>
+                        <p>Average Rating</p>
+                        <small><?php echo $total_ratings; ?> ratings</small>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">
+                        <i class="fas fa-percentage"></i>
+                    </div>
+                    <div class="stat-info">
+                        <h3><?php echo number_format($rating_percentage, 0); ?>%</h3>
+                        <p>Rating Rate</p>
+                        <small><?php echo $total_ratings; ?>/<?php echo $total_completed_rides; ?> rated</small>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Filter Buttons -->
+            <div class="history-filters">
+                <a href="History.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
+                    <i class="fas fa-list me-2"></i>All Rides
+                </a>
+                <a href="History.php?filter=active" class="filter-btn <?php echo $filter === 'active' ? 'active' : ''; ?>">
+                    <i class="fas fa-clock me-2"></i>Active
+                </a>
+                <a href="History.php?filter=scheduled" class="filter-btn <?php echo $filter === 'scheduled' ? 'active' : ''; ?>">
+                    <i class="fas fa-calendar-alt me-2"></i>Scheduled
+                </a>
+                <a href="History.php?filter=completed" class="filter-btn <?php echo $filter === 'completed' ? 'active' : ''; ?>">
+                    <i class="fas fa-check-circle me-2"></i>Completed
+                </a>
+                <a href="History.php?filter=cancelled" class="filter-btn <?php echo $filter === 'cancelled' ? 'active' : ''; ?>">
+                    <i class="fas fa-times-circle me-2"></i>Cancelled
+                </a>
+            </div>
 
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        $(document).ready(function() {
-            // Toggle sidebar on mobile
-            $('#sidebarToggle').on('click', function() {
-                $('.sidebar, .main-content').toggleClass('active');
-            });
+            <!-- Ride List based on filter -->
+            <?php 
+            $rides_to_show = [];
+            $card_title = '';
             
-            // Add hover effect to history items
-            $('.history-item').hover(function() {
-                $(this).css('transform', 'translateY(-3px)');
-                $(this).css('box-shadow', '0 5px 15px rgba(0, 0, 0, 0.1)');
-            }, function() {
-                $(this).css('transform', 'translateY(0)');
-                $(this).css('box-shadow', '0 2px 8px rgba(0, 0, 0, 0.05)');
-            });
-            
-            // Close sidebar when clicking outside on mobile
-            $(document).on('click', function(event) {
-                if ($(window).width() < 993) {
-                    if (!$(event.target).closest('.sidebar, #sidebarToggle').length) {
-                        $('.sidebar, .main-content').removeClass('active');
+            switch ($filter) {
+                case 'active':
+                    $rides_to_show = $pending_rides;
+                    $card_title = 'Active Ride Requests';
+                    break;
+                case 'scheduled':
+                    $rides_to_show = $scheduled_rides;
+                    $card_title = 'Scheduled Rides';
+                    break;
+                case 'completed':
+                    $rides_to_show = $completed_rides;
+                    $card_title = 'Completed Rides';
+                    break;
+                case 'cancelled':
+                    $rides_to_show = $cancelled_rides;
+                    $card_title = 'Cancelled Rides';
+                    break;
+                default:
+                    $rides_to_show = $all_rides;
+                    $card_title = 'All Rides';
+                    break;
+            }
+            ?>
+
+            <div class="card">
+                <div class="card-header">
+                    <?php echo $card_title; ?>
+                    <span class="badge bg-primary ms-2"><?php echo count($rides_to_show); ?></span>
+                </div>
+                <div class="card-body">
+                    <?php if (count($rides_to_show) > 0): ?>
+                        <?php foreach ($rides_to_show as $ride): ?>
+                            <?php 
+                            $is_scheduled = $ride['is_scheduled'] == 1;
+                            $is_upcoming = $is_scheduled && isUpcomingScheduled($ride['scheduled_time']);
+                            $item_class = $is_scheduled ? 'scheduled-ride' : '';
+                            $item_class .= $is_upcoming ? ' upcoming-scheduled' : '';
+                            ?>
+                            <div class="history-item <?php echo $item_class; ?>">
+                                <div class="ride-details">
+                                    <h5>
+                                        <?php echo htmlspecialchars($ride['pickup_location']); ?> to <?php echo htmlspecialchars($ride['dropoff_location']); ?>
+                                        <?php if ($is_scheduled): ?>
+                                            <span class="scheduled-badge">
+                                                <i class="fas fa-clock me-1"></i>Scheduled
+                                            </span>
+                                        <?php endif; ?>
+                                    </h5>
+                                    <div class="ride-status <?php echo getStatusBadgeClass($ride['booking_status']); ?>">
+                                        <?php echo getStatusText($ride['booking_status']); ?>
+                                    </div>
+                                    <p>
+                                        <i class="fas fa-clock me-2"></i>
+                                        <?php if ($is_scheduled && !empty($ride['scheduled_time'])): ?>
+                                            <span class="<?php echo $is_upcoming ? 'upcoming-time' : 'scheduled-time'; ?>">
+                                                <i class="fas fa-calendar me-1"></i><?php echo formatScheduledTime($ride['scheduled_time']); ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <?php echo date('M j, Y g:i A', strtotime($ride['booking_time'])); ?>
+                                        <?php endif; ?>
+                                    </p>
+                                    <p>
+                                        <small>Passenger: <?php echo htmlspecialchars($ride['fname'] . ' ' . $ride['lname']); ?></small>
+                                        <?php if (!empty($ride['phone'])): ?>
+                                            <br><small>Phone: <?php echo htmlspecialchars($ride['phone']); ?></small>
+                                        <?php endif; ?>
+                                    </p>
+                                    
+                                    <!-- Show cancellation reason for cancelled rides -->
+                                    <?php if ($ride['booking_status'] === 'cancelled' && !empty($ride['cancellation_reason'])): ?>
+                                        <p>
+                                            <small>Cancellation Reason: 
+                                                <span class="text-danger">
+                                                    <?php echo htmlspecialchars($ride['cancellation_reason']); ?>
+                                                </span>
+                                            </small>
+                                        </p>
+                                    <?php endif; ?>
+                                    
+                                    <!-- Show passenger rating for completed rides -->
+                                    <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
+                                        <p>
+                                            <small>Passenger Rating: 
+                                                <?php
+                                                $rating = $ride['rating'];
+                                                $fullStars = floor($rating);
+                                                $hasHalfStar = ($rating - $fullStars) >= 0.5;
+                                                
+                                                for ($i = 1; $i <= 5; $i++): 
+                                                    if ($i <= $fullStars): ?>
+                                                        <i class="fas fa-star text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php elseif ($i == $fullStars + 1 && $hasHalfStar): ?>
+                                                        <i class="fas fa-star-half-alt text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php else: ?>
+                                                        <i class="far fa-star text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php endif;
+                                                endfor; ?>
+                                                <span class="ms-1">(<?php echo number_format($rating, 1); ?>)</span>
+                                            </small>
+                                        </p>
+                                        <?php if (!empty($ride['feedback'])): ?>
+                                            <p><small>Feedback: "<?php echo htmlspecialchars($ride['feedback']); ?>"</small></p>
+                                        <?php endif; ?>
+                                    <?php elseif ($ride['booking_status'] === 'completed'): ?>
+                                        <p><small>Passenger Rating: <span class="text-muted">Not rated yet</span></small></p>
+                                    <?php endif; ?>
+                                </div>
+                                <div>
+                                    <div class="ride-price">₱<?php echo $ride['fare_amount']; ?></div>
+                                    <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
+                                        <div class="ride-rating">
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <span class="ms-1">(<?php echo number_format($ride['rating'], 1); ?>)</span>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <div class="no-rides">
+                            <i class="fas fa-history text-muted"></i>
+                            <h4 class="mt-3">No rides found</h4>
+                            <p>There are no <?php echo $filter; ?> rides in your history.</p>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <!-- Logout Confirmation Modal -->
+        <div class="modal fade" id="logoutModal" tabindex="-1" aria-labelledby="logoutModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="logoutModalLabel">Confirm Logout</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p>Are you sure you want to logout from your account?</p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-cancel" data-bs-dismiss="modal">Cancel</button>
+                        <a href="../logout.php" class="btn btn-logout">Logout</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
+        <script>
+            $(document).ready(function() {
+                // Toggle sidebar on mobile
+                $('#sidebarToggle').on('click', function() {
+                    $('.sidebar, .main-content').toggleClass('active');
+                });
+                
+                // Notification Panel Toggle
+                const notificationBtn = document.getElementById('notificationBtn');
+                const notificationPanel = document.getElementById('notificationPanel');
+
+                notificationBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    notificationPanel.classList.toggle('active');
+                });
+
+                // Close notification panel when clicking outside
+                document.addEventListener('click', function(e) {
+                    if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+                        notificationPanel.classList.remove('active');
+                    }
+                });
+
+                // Prevent panel from closing when clicking inside it
+                notificationPanel.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                });
+
+                // Add hover effect to history items
+                $('.history-item').hover(function() {
+                    $(this).css('transform', 'translateY(-3px)');
+                    $(this).css('box-shadow', '0 5px 15px rgba(0, 0, 0, 0.1)');
+                }, function() {
+                    $(this).css('transform', 'translateY(0)');
+                    $(this).css('box-shadow', '0 2px 8px rgba(0, 0, 0, 0.05)');
+                });
+                
+                // Close sidebar when clicking outside on mobile
+                $(document).on('click', function(event) {
+                    if ($(window).width() < 993) {
+                        if (!$(event.target).closest('.sidebar, #sidebarToggle').length) {
+                            $('.sidebar, .main-content').removeClass('active');
+                        }
+                    }
+                });
+                
+                // Auto-refresh for active rides
+                function autoRefreshActiveRides() {
+                    if (window.location.href.includes('filter=active') || window.location.href.includes('filter=scheduled')) {
+                        console.log('Auto-refreshing active/scheduled rides...');
+                        location.reload();
                     }
                 }
-            });
-            
-            // Auto-refresh for active rides
-            function autoRefreshActiveRides() {
-                if (window.location.href.includes('filter=active') || window.location.href.includes('filter=scheduled')) {
-                    console.log('Auto-refreshing active/scheduled rides...');
-                    location.reload();
-                }
-            }
-            
-            // Auto-refresh every 30 seconds for active/scheduled rides
-            setInterval(autoRefreshActiveRides, 30000);
-            
-            // Confirm actions
-            $('form').on('submit', function(e) {
-                const action = $(this).find('button[type="submit"]').attr('name');
-                let message = '';
                 
-                switch (action) {
-                    case 'accept_ride':
-                        message = 'Are you sure you want to accept this ride?';
-                        break;
-                    case 'reject_ride':
-                        message = 'Are you sure you want to reject this ride?';
-                        break;
-                    case 'start_ride':
-                        message = 'Are you sure you want to start this ride?';
-                        break;
-                    case 'complete_ride':
-                        message = 'Are you sure you want to complete this ride?';
-                        break;
-                }
-                
-                if (message && !confirm(message)) {
-                    e.preventDefault();
-                }
+                // Auto-refresh every 30 seconds for active/scheduled rides
+                setInterval(autoRefreshActiveRides, 30000);
             });
-        });
-    </script>
-</body>
+        </script>
+    </body>
 </html>

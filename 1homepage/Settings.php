@@ -17,6 +17,8 @@ $db_pass = '';
 $success_message = '';
 $error_message = '';
 $passenger_info = [];
+$unread_notifications_count = 0;
+$recent_notifications = [];
 
 try {
     $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
@@ -32,14 +34,67 @@ try {
         throw new Exception("Passenger information not found.");
     }
     
-    // Process form submission
+    // Get unread notifications count
+    $stmt = $conn->prepare("
+        SELECT COUNT(*) as count 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        AND is_read = 0
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
+    
+    // Get recent notifications
+    $stmt = $conn->prepare("
+        SELECT * 
+        FROM passenger_notifications 
+        WHERE passenger_id = :passenger_id 
+        ORDER BY created_at DESC 
+        LIMIT 10
+    ");
+    $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (isset($_POST['mark_all_read'])) {
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Settings.php");
+            exit();
+        }
+        
+        if (isset($_POST['mark_as_read'])) {
+            $notification_id = $_POST['notification_id'];
+            $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
+            $stmt->bindParam(':id', $notification_id);
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Settings.php");
+            exit();
+        }
+        
+        if (isset($_POST['clear_all_notifications'])) {
+            $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
+            $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
+            $stmt->execute();
+            header("Location: Settings.php");
+            exit();
+        }
+    }
+    
+    // Process form submission
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['current_password']) || isset($_POST['notifications']))) {
         $current_password = $_POST['current_password'] ?? '';
         $new_password = $_POST['new_password'] ?? '';
         $confirm_password = $_POST['confirm_password'] ?? '';
         $notifications = $_POST['notifications'] ?? '1';
         $promotional_emails = $_POST['promotional_emails'] ?? '0';
         $sms_alerts = $_POST['sms_alerts'] ?? '0';
+        $dark_mode = $_POST['dark_mode'] ?? '0';
         
         // Handle password change if provided
         if (!empty($current_password) || !empty($new_password) || !empty($confirm_password)) {
@@ -92,29 +147,21 @@ try {
             }
         }
         
-        // Update notification preferences (store in database)
-        if (empty($error_message) && (!empty($current_password) || !empty($new_password) || !empty($confirm_password))) {
-            // Only show success message if password was changed
-            if (empty($success_message)) {
-                $success_message = "Settings updated successfully!";
-            }
-        } elseif (empty($error_message) && empty($current_password) && empty($new_password) && empty($confirm_password)) {
-            // Update only notification preferences
-            $success_message = "Settings updated successfully!";
-            
-            // Store notification preferences in database (you'll need to add these columns to your passengers table)
+        // Update dark mode preference
+        if (empty($error_message)) {
+            // Store dark mode preference in database (you'll need to add this column to your passengers table)
             /*
             $stmt = $conn->prepare("UPDATE passengers SET 
-                notifications = :notifications, 
-                promotional_emails = :promotional_emails, 
-                sms_alerts = :sms_alerts 
+                dark_mode = :dark_mode
                 WHERE passenger_id = :passenger_id");
-            $stmt->bindParam(':notifications', $notifications);
-            $stmt->bindParam(':promotional_emails', $promotional_emails);
-            $stmt->bindParam(':sms_alerts', $sms_alerts);
+            $stmt->bindParam(':dark_mode', $dark_mode);
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
             */
+            
+            if (empty($success_message)) {
+                $success_message = "Settings updated successfully!";
+            }
         }
     }
     
@@ -159,6 +206,14 @@ function getInitials($fname, $lname) {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
+            
+            /* Dark mode variables */
+            --bg-dark: #0f1419;
+            --bg-card-dark: #1e2328;
+            --bg-sidebar-dark: #151a21;
+            --text-dark-mode: #e4e6ea;
+            --text-muted-dark: #a0a4a8;
+            --border-dark: #2a2f35;
         }
         
         * {
@@ -173,27 +228,383 @@ function getInitials($fname, $lname) {
             display: flex;
             min-height: 100vh;
             color: var(--text-dark);
+            transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Dark Mode Styles */
+        body.dark-mode {
+            background-color: var(--bg-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .main-content {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .settings-card {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .form-control {
+            background-color: var(--bg-dark);
+            border-color: var(--border-dark);
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .form-control:focus {
+            background-color: var(--bg-dark);
+            border-color: var(--primary);
+            color: var(--text-dark-mode);
+            box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
+        }
+        
+        body.dark-mode .form-control:read-only {
+            background-color: var(--bg-card-dark);
+        }
+        
+        body.dark-mode .text-muted {
+            color: var(--text-muted-dark) !important;
+        }
+        
+        body.dark-mode .toggle-label:hover {
+            background-color: var(--bg-dark);
+        }
+        
+        body.dark-mode .alert-success {
+            background-color: #0d3b1e;
+            color: #4ade80;
+            border: 1px solid #14532d;
+        }
+        
+        body.dark-mode .alert-danger {
+            background-color: #431318;
+            color: #f87171;
+            border: 1px solid #7f1d1d;
+        }
+        
+        body.dark-mode .btn-cancel {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .btn-cancel:hover {
+            background-color: var(--border-dark);
+        }
+        
+        body.dark-mode .btn-outline-danger {
+            border-color: #dc3545;
+            color: #dc3545;
+        }
+        
+        body.dark-mode .btn-outline-danger:hover {
+            background-color: #dc3545;
+            color: white;
+        }
+        
+        body.dark-mode .btn-outline-warning {
+            border-color: #ffc107;
+            color: #ffc107;
+        }
+        
+        body.dark-mode .btn-outline-warning:hover {
+            background-color: #ffc107;
+            color: var(--bg-dark);
+        }
+        
+        body.dark-mode .modal-content {
+            background-color: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .modal-header {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .modal-footer {
+            border-top-color: var(--border-dark);
+        }
+        
+        body.dark-mode .sidebar {
+            background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
+        }
+        
+        /* Notification Button Styles (Added from Report.php) */
+        .notification-btn {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+            color: var(--primary);
+            cursor: pointer;
+            transition: var(--transition);
+            z-index: 100;
+        }
+        
+        .notification-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .notification-badge {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            background: #dc3545;
+            color: white;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+        
+        /* Notification Panel Styles (Added from Report.php) */
+        .notification-panel {
+            position: absolute;
+            top: 90px;
+            right: 30px;
+            width: 400px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+            z-index: 200;
+            display: none;
+            flex-direction: column;
+            max-height: 500px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+        }
+        
+        .notification-panel.active {
+            display: flex;
+        }
+        
+        .notification-header {
+            padding: 20px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        .notification-header h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .notification-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .notification-action-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .notification-action-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.1);
+        }
+        
+        .notification-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 350px;
+        }
+        
+        .notification-item {
+            padding: 15px 20px;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            gap: 12px;
+            transition: background 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        
+        .notification-item:hover {
+            background: #f8fafc;
+        }
+        
+        .notification-item.unread {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        .notification-item.unread::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: var(--primary);
+        }
+        
+        .notification-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
+        .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+        .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+        .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+        
+        .notification-content {
+            flex: 1;
+        }
+        
+        .notification-title {
+            font-weight: 600;
+            color: var(--dark);
+            margin-bottom: 4px;
+            font-size: 14px;
+        }
+        
+        .notification-message {
+            color: var(--gray);
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        
+        .notification-time {
+            font-size: 11px;
+            color: var(--gray);
+            margin-top: 4px;
+        }
+        
+        .notification-footer {
+            padding: 15px 20px;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        
+        .view-all-btn {
+            color: var(--primary);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        
+        .view-all-btn:hover {
+            color: var(--primary-dark);
+        }
+        
+        .no-notifications {
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--gray);
+        }
+        
+        .no-notifications i {
+            font-size: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+        
+        /* Dark mode styles for notifications */
+        body.dark-mode .notification-btn {
+            background: var(--bg-card-dark);
+            color: var(--text-dark-mode);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .notification-badge {
+            background: #dc3545;
+            color: white;
+        }
+        
+        body.dark-mode .notification-panel {
+            background: var(--bg-card-dark);
+            border: 1px solid var(--border-dark);
+        }
+        
+        body.dark-mode .notification-header {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+        
+        body.dark-mode .notification-item {
+            border-bottom-color: var(--border-dark);
+        }
+        
+        body.dark-mode .notification-item:hover {
+            background: var(--bg-dark);
+        }
+        
+        body.dark-mode .notification-item.unread {
+            background: rgba(59, 130, 246, 0.1);
+        }
+        
+        body.dark-mode .notification-title {
+            color: var(--text-dark-mode);
+        }
+        
+        body.dark-mode .notification-message {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .notification-time {
+            color: var(--text-muted-dark);
+        }
+        
+        body.dark-mode .notification-footer {
+            border-top-color: var(--border-dark);
+        }
+        
+        /* FIXED: Non-scrollable Sidebar Styles - Made consistent with other pages */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
             height: 100vh;
             position: fixed;
-            overflow-y: auto;
-            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
-            z-index: 1000;
-            transition: var(--transition);
             display: flex;
             flex-direction: column;
+            z-index: 1000;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+            overflow: hidden; /* Prevents scrolling */
         }
         
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .sidebar-header h2 {
@@ -212,6 +623,7 @@ function getInitials($fname, $lname) {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0; /* Prevent shrinking */
         }
         
         .user-avatar {
@@ -250,14 +662,16 @@ function getInitials($fname, $lname) {
         }
         
         .sidebar-nav {
-            padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
+            overflow: hidden; /* Prevents scrolling */
         }
-
+        
         .nav-main {
             flex: 1;
+            overflow-y: auto; /* Allow scrolling only in nav area if needed */
+            min-height: 0; /* Important for flex scrolling */
         }
         
         .nav-item {
@@ -293,11 +707,15 @@ function getInitials($fname, $lname) {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
+            flex-shrink: 0;
         }
         
         .sidebar-footer {
             padding: 20px;
             width: 100%;
+            flex-shrink: 0; /* Prevent shrinking */
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            margin-top: auto;
         }
         
         /* Main Content */
@@ -306,6 +724,7 @@ function getInitials($fname, $lname) {
             width: calc(100% - var(--sidebar-width));
             padding: 30px;
             transition: var(--transition);
+            min-height: 100vh;
         }
         
         /* Enhanced Page Header */
@@ -395,6 +814,10 @@ function getInitials($fname, $lname) {
             border-bottom: 1px solid var(--gray);
         }
         
+        body.dark-mode .settings-section {
+            border-bottom-color: var(--border-dark);
+        }
+        
         .settings-section:last-child {
             margin-bottom: 0;
             padding-bottom: 0;
@@ -408,6 +831,10 @@ function getInitials($fname, $lname) {
             font-size: 1.3rem;
             display: flex;
             align-items: center;
+        }
+        
+        body.dark-mode .settings-section h3 {
+            color: var(--text-dark-mode);
         }
         
         .settings-section h3 i {
@@ -424,6 +851,10 @@ function getInitials($fname, $lname) {
             margin-bottom: 8px;
             display: block;
             color: var(--dark);
+        }
+        
+        body.dark-mode .form-label {
+            color: var(--text-dark-mode);
         }
         
         .form-control {
@@ -499,6 +930,47 @@ function getInitials($fname, $lname) {
         
         input:checked + .slider:before {
             transform: translateX(30px);
+        }
+        
+        /* Dark Mode Toggle */
+        .dark-mode-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 15px;
+            padding: 15px;
+            border-radius: var(--element-radius);
+            background: linear-gradient(135deg, #2d3748 0%, #4a5568 100%);
+            color: white;
+            transition: var(--transition);
+        }
+        
+        .dark-mode-toggle:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+        }
+        
+        .dark-mode-info {
+            display: flex;
+            align-items: center;
+        }
+        
+        .dark-mode-icon {
+            font-size: 1.5rem;
+            margin-right: 12px;
+            color: var(--secondary);
+        }
+        
+        .dark-mode-text h4 {
+            margin: 0;
+            font-weight: 600;
+            font-size: 1.1rem;
+        }
+        
+        .dark-mode-text p {
+            margin: 0;
+            font-size: 0.9rem;
+            opacity: 0.9;
         }
         
         /* Alert Styles */
@@ -603,16 +1075,21 @@ function getInitials($fname, $lname) {
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-        }
-        
-        @media (min-width: 993px) {
-            #sidebarToggle {
-                display: none;
+            
+            /* Notification panel responsive */
+            .notification-panel {
+                width: 350px;
+                right: 20px;
             }
         }
         
-        /* Responsive adjustments for page header */
         @media (max-width: 768px) {
+            .notification-panel {
+                width: 300px;
+                right: 10px;
+                top: 80px;
+            }
+            
             .page-header {
                 padding: 20px;
                 text-align: center;
@@ -631,10 +1108,16 @@ function getInitials($fname, $lname) {
                 display: none;
             }
         }
+        
+        @media (min-width: 993px) {
+            #sidebarToggle {
+                display: none;
+            }
+        }
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation -->
+    <!-- Sidebar Navigation - Made consistent with other pages -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -675,6 +1158,11 @@ function getInitials($fname, $lname) {
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
+                <div class="nav-item">
+                    <a href="Report.php" class="nav-link">
+                        <i class="fas fa-flag"></i> Report Driver
+                    </a>
+                </div>
             </div>
             
             <div class="sidebar-divider"></div>
@@ -706,6 +1194,100 @@ function getInitials($fname, $lname) {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
+        
+        <!-- Notification Button (Added from Report.php) -->
+        <div class="notification-btn" id="notificationBtn">
+            <i class="fas fa-bell"></i>
+            <?php if ($unread_notifications_count > 0): ?>
+                <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
+            <?php endif; ?>
+        </div>
+        
+        <!-- Notification Panel (Added from Report.php) -->
+        <div class="notification-panel" id="notificationPanel">
+            <div class="notification-header">
+                <h3>Notifications</h3>
+                <div class="notification-actions">
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="mark_all_read" class="notification-action-btn" title="Mark all as read">
+                            <i class="fas fa-check-double"></i>
+                        </button>
+                    </form>
+                    <form method="POST" style="display: inline;">
+                        <button type="submit" name="clear_all_notifications" class="notification-action-btn" title="Clear all" onclick="return confirm('Are you sure you want to clear all notifications?')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="notification-list">
+                <?php if (count($recent_notifications) > 0): ?>
+                    <?php foreach ($recent_notifications as $notification): ?>
+                        <div class="notification-item <?php echo $notification['is_read'] == 0 ? 'unread' : ''; ?>">
+                            <div class="notification-icon <?php echo $notification['type']; ?>">
+                                <?php 
+                                switch($notification['type']) {
+                                    case 'success':
+                                        echo '<i class="fas fa-check-circle"></i>';
+                                        break;
+                                    case 'warning':
+                                        echo '<i class="fas fa-exclamation-triangle"></i>';
+                                        break;
+                                    case 'danger':
+                                        echo '<i class="fas fa-exclamation-circle"></i>';
+                                        break;
+                                    default:
+                                        echo '<i class="fas fa-info-circle"></i>';
+                                }
+                                ?>
+                            </div>
+                            <div class="notification-content">
+                                <div class="notification-title"><?php echo htmlspecialchars($notification['title']); ?></div>
+                                <div class="notification-message"><?php echo htmlspecialchars($notification['message']); ?></div>
+                                <div class="notification-time">
+                                    <?php 
+                                    $time_ago = '';
+                                    $created = strtotime($notification['created_at']);
+                                    $now = time();
+                                    $diff = $now - $created;
+                                    
+                                    if ($diff < 60) {
+                                        $time_ago = 'Just now';
+                                    } elseif ($diff < 3600) {
+                                        $time_ago = floor($diff / 60) . ' min ago';
+                                    } elseif ($diff < 86400) {
+                                        $time_ago = floor($diff / 3600) . ' hour ago';
+                                    } else {
+                                        $time_ago = floor($diff / 86400) . ' day ago';
+                                    }
+                                    echo $time_ago;
+                                    ?>
+                                </div>
+                            </div>
+                            <?php if ($notification['is_read'] == 0): ?>
+                                <form method="POST" style="display: inline;">
+                                    <input type="hidden" name="notification_id" value="<?php echo $notification['id']; ?>">
+                                    <button type="submit" name="mark_as_read" class="notification-action-btn" title="Mark as read">
+                                        <i class="fas fa-circle" style="font-size: 8px; color: var(--primary);"></i>
+                                    </button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div class="no-notifications">
+                        <i class="fas fa-bell-slash"></i>
+                        <h3>No Notifications</h3>
+                        <p>You're all caught up!</p>
+                    </div>
+                <?php endif; ?>
+            </div>
+            
+            <div class="notification-footer">
+                <a href="#" class="view-all-btn" onclick="return false;">View All Notifications</a>
+            </div>
+        </div>
         
         <!-- Enhanced Page Header -->
         <div class="page-header">
@@ -791,6 +1373,26 @@ function getInitials($fname, $lname) {
                         <span>SMS Alerts</span>
                         <label class="toggle-switch">
                             <input type="checkbox" name="sms_alerts" value="1" <?php echo isset($_POST['sms_alerts']) && $_POST['sms_alerts'] == '1' ? 'checked' : ''; ?>>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <h3><i class="fas fa-palette"></i> Appearance</h3>
+                    
+                    <div class="dark-mode-toggle">
+                        <div class="dark-mode-info">
+                            <div class="dark-mode-icon">
+                                <i class="fas fa-moon"></i>
+                            </div>
+                            <div class="dark-mode-text">
+                                <h4>Dark Mode</h4>
+                                <p>Switch between light and dark themes</p>
+                            </div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" name="dark_mode" value="1" id="darkModeToggle" <?php echo isset($_POST['dark_mode']) && $_POST['dark_mode'] == '1' ? 'checked' : ''; ?>>
                             <span class="slider"></span>
                         </label>
                     </div>
@@ -956,6 +1558,56 @@ function getInitials($fname, $lname) {
                 alert('Account deletion functionality would be implemented here. In a real application, this would permanently delete your account.');
                 $('#deleteAccountModal').modal('hide');
             });
+            
+            // Dark Mode Toggle Functionality
+            const darkModeToggle = $('#darkModeToggle');
+            const body = $('body');
+            
+            // Check for saved dark mode preference
+            const isDarkMode = localStorage.getItem('darkMode') === 'true';
+            
+            // Apply dark mode if previously enabled
+            if (isDarkMode) {
+                body.addClass('dark-mode');
+                darkModeToggle.prop('checked', true);
+            }
+            
+            // Toggle dark mode
+            darkModeToggle.on('change', function() {
+                if ($(this).is(':checked')) {
+                    body.addClass('dark-mode');
+                    localStorage.setItem('darkMode', 'true');
+                } else {
+                    body.removeClass('dark-mode');
+                    localStorage.setItem('darkMode', 'false');
+                }
+            });
+            
+            // Apply dark mode to form if it was previously selected
+            <?php if (isset($_POST['dark_mode']) && $_POST['dark_mode'] == '1'): ?>
+                body.addClass('dark-mode');
+            <?php endif; ?>
+        });
+        
+        // Notification Panel Toggle (Added from Report.php)
+        const notificationBtn = document.getElementById('notificationBtn');
+        const notificationPanel = document.getElementById('notificationPanel');
+
+        notificationBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            notificationPanel.classList.toggle('active');
+        });
+
+        // Close notification panel when clicking outside
+        document.addEventListener('click', function(e) {
+            if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+                notificationPanel.classList.remove('active');
+            }
+        });
+
+        // Prevent panel from closing when clicking inside it
+        notificationPanel.addEventListener('click', function(e) {
+            e.stopPropagation();
         });
     </script>
 </body>

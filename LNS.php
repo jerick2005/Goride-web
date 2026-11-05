@@ -76,13 +76,13 @@ if (isset($_GET['code'])) {
             
             // Check if user exists in database
             $stmt = $conn->prepare("
-                SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password 
+                SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
                 FROM passengers WHERE email = :email
                 UNION
-                SELECT 'driver' as user_type, driver_id as id, fname, lname, email, password 
+                SELECT 'driver' as user_type, driver_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
                 FROM drivers WHERE email = :email
                 UNION
-                SELECT 'admin' as user_type, admin_id as id, fname, lname, email, password 
+                SELECT 'admin' as user_type, admin_id as id, fname, lname, email, password, 0 as is_restricted, NULL as restriction_reason, NULL as restriction_end 
                 FROM admins WHERE email = :email
             ");
             $stmt->bindParam(':email', $email);
@@ -91,7 +91,19 @@ if (isset($_GET['code'])) {
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
             
             if ($user) {
-                // User exists, log them in
+                // Check if user is restricted
+                if ($user['is_restricted']) {
+                    $_SESSION['restricted_user'] = [
+                        'name' => $user['fname'] . ' ' . $user['lname'],
+                        'reason' => $user['restriction_reason'],
+                        'end_date' => $user['restriction_end'],
+                        'user_type' => $user['user_type']
+                    ];
+                    header("Location: LNS.php?restricted=true");
+                    exit();
+                }
+                
+                // User exists and is not restricted, log them in
                 if ($user['user_type'] === 'admin') {
                     $_SESSION['admin_id'] = $user['id'];
                     $_SESSION['admin_email'] = $user['email'];
@@ -120,47 +132,57 @@ if (isset($_GET['code'])) {
                 $random_password = bin2hex(random_bytes(8));
                 $hashed_password = password_hash($random_password, PASSWORD_DEFAULT);
                 
-                // First, check if passengers table has google_connected column
-                $check_column = $conn->prepare("SHOW COLUMNS FROM passengers LIKE 'google_connected'");
-                $check_column->execute();
+                // Check if email already exists (double-check to avoid duplicate)
+                $check_email = $conn->prepare("SELECT passenger_id FROM passengers WHERE email = :email");
+                $check_email->bindParam(':email', $email);
+                $check_email->execute();
                 
-                if ($check_column->rowCount() > 0) {
-                    // Column exists
-                    $stmt = $conn->prepare("
-                        INSERT INTO passengers (fname, lname, email, password, google_connected) 
-                        VALUES (:first_name, :last_name, :email, :password, 1)
-                    ");
-                } else {
-                    // Column doesn't exist, insert without it
-                    $stmt = $conn->prepare("
-                        INSERT INTO passengers (fname, lname, email, password) 
-                        VALUES (:first_name, :last_name, :email, :password)
-                    ");
+                if ($check_email->rowCount() > 0) {
+                    // Email already exists, redirect to login
+                    $_SESSION['error'] = "Email already registered. Please login instead.";
+                    header("Location: LNS.php");
+                    exit();
                 }
                 
+                // Get the next available passenger_id
+                $get_max_id = $conn->query("SELECT MAX(passenger_id) as max_id FROM passengers");
+                $max_id_result = $get_max_id->fetch(PDO::FETCH_ASSOC);
+                $next_id = ($max_id_result['max_id'] ?? 0) + 1;
+                
+                // Insert new passenger
+                $stmt = $conn->prepare("
+                    INSERT INTO passengers (passenger_id, fname, lname, email, password) 
+                    VALUES (:passenger_id, :first_name, :last_name, :email, :password)
+                ");
+                
+                $stmt->bindParam(':passenger_id', $next_id);
                 $stmt->bindParam(':first_name', $first_name);
                 $stmt->bindParam(':last_name', $last_name);
                 $stmt->bindParam(':email', $email);
                 $stmt->bindParam(':password', $hashed_password);
-                $stmt->execute();
                 
-                $user_id = $conn->lastInsertId();
-                
-                // Log the user in
-                $_SESSION['user_id'] = $user_id;
-                $_SESSION['user_email'] = $email;
-                $_SESSION['user_name'] = $first_name . ' ' . $last_name;
-                $_SESSION['user_type'] = 'passenger';
-                $_SESSION['google_login'] = true;
-                
-                header("Location: 1homepage/homepage.php");
-                exit();
+                if ($stmt->execute()) {
+                    // Log the user in
+                    $_SESSION['user_id'] = $next_id;
+                    $_SESSION['user_email'] = $email;
+                    $_SESSION['user_name'] = $first_name . ' ' . $last_name;
+                    $_SESSION['user_type'] = 'passenger';
+                    $_SESSION['google_login'] = true;
+                    
+                    header("Location: 1homepage/homepage.php");
+                    exit();
+                } else {
+                    $error_info = $stmt->errorInfo();
+                    throw new Exception("Registration failed. Error: " . $error_info[2]);
+                }
             }
         } else {
             throw new Exception("No email received from Google");
         }
     } catch (Exception $e) {
-        $error = "Google authentication failed: " . $e->getMessage();
+        $_SESSION['error'] = "Google authentication failed: " . $e->getMessage();
+        header("Location: LNS.php");
+        exit();
     }
 }
 
@@ -177,13 +199,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             // Check in all user tables
             $stmt = $conn->prepare("
-                SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password 
+                SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
                 FROM passengers WHERE email = :email
                 UNION
-                SELECT 'driver' as user_type, driver_id as id, fname, lname, email, password 
+                SELECT 'driver' as user_type, driver_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
                 FROM drivers WHERE email = :email
                 UNION
-                SELECT 'admin' as user_type, admin_id as id, fname, lname, email, password 
+                SELECT 'admin' as user_type, admin_id as id, fname, lname, email, password, 0 as is_restricted, NULL as restriction_reason, NULL as restriction_end 
                 FROM admins WHERE email = :email
             ");
             $stmt->bindParam(':email', $email);
@@ -192,6 +214,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
             
             if ($user && password_verify($password, $user['password'])) {
+                // Check if user is restricted
+                if ($user['is_restricted']) {
+                    $_SESSION['restricted_user'] = [
+                        'name' => $user['fname'] . ' ' . $user['lname'],
+                        'reason' => $user['restriction_reason'],
+                        'end_date' => $user['restriction_end'],
+                        'user_type' => $user['user_type']
+                    ];
+                    header("Location: LNS.php?restricted=true");
+                    exit();
+                }
+                
                 // Set session variables based on user type
                 if ($user['user_type'] === 'admin') {
                     $_SESSION['admin_id'] = $user['id'];
@@ -274,21 +308,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $conn->beginTransaction();
             
             try {
-                // Insert into appropriate table based on user type
-                if ($user_type === 'driver') {
+                // Get next available ID for passengers
+                if ($user_type === 'passenger') {
+                    $get_max_id = $conn->query("SELECT MAX(passenger_id) as max_id FROM passengers");
+                    $max_id_result = $get_max_id->fetch(PDO::FETCH_ASSOC);
+                    $next_id = ($max_id_result['max_id'] ?? 0) + 1;
+                    
+                    $stmt = $conn->prepare("
+                        INSERT INTO passengers (passenger_id, fname, lname, email, password) 
+                        VALUES (:id, :first_name, :last_name, :email, :password)
+                    ");
+                    $stmt->bindParam(':id', $next_id);
+                } elseif ($user_type === 'driver') {
+                    // For drivers, let auto-increment handle it
                     $stmt = $conn->prepare("
                         INSERT INTO drivers (fname, lname, email, password, license_number, vehicle_type, vehicle_plate) 
                         VALUES (:first_name, :last_name, :email, :password, 'PENDING', 'PENDING', 'PENDING')
                     ");
                 } elseif ($user_type === 'admin') {
+                    // For admins, let auto-increment handle it
                     $stmt = $conn->prepare("
                         INSERT INTO admins (fname, lname, email, password, admin_role) 
                         VALUES (:first_name, :last_name, :email, :password, 'support_admin')
-                    ");
-                } else {
-                    $stmt = $conn->prepare("
-                        INSERT INTO passengers (fname, lname, email, password) 
-                        VALUES (:first_name, :last_name, :email, :password)
                     ");
                 }
                 
@@ -296,10 +337,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->bindParam(':last_name', $last_name);
                 $stmt->bindParam(':email', $email);
                 $stmt->bindParam(':password', $hashed_password);
-                $stmt->execute();
+                
+                if (!$stmt->execute()) {
+                    $error_info = $stmt->errorInfo();
+                    throw new Exception("Database error: " . $error_info[2]);
+                }
                 
                 // Get the new user's ID
-                $user_id = $conn->lastInsertId();
+                if ($user_type === 'passenger') {
+                    $user_id = $next_id;
+                } else {
+                    $user_id = $conn->lastInsertId();
+                }
                 
                 // Commit transaction
                 $conn->commit();
@@ -331,10 +380,71 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $conn->rollBack();
                 throw new Exception("Registration failed: " . $e->getMessage());
             }
+        } elseif (isset($_POST['reset_email'])) {
+            // Forgot password form submitted
+            $email = trim($_POST['reset_email']);
+            
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                throw new Exception("Invalid email format.");
+            }
+            
+            // Check if email exists in any table
+            $stmt = $conn->prepare("
+                SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email FROM passengers WHERE email = :email
+                UNION
+                SELECT 'driver' as user_type, driver_id as id, fname, lname, email FROM drivers WHERE email = :email
+                UNION
+                SELECT 'admin' as user_type, admin_id as id, fname, lname, email FROM admins WHERE email = :email
+            ");
+            $stmt->bindParam(':email', $email);
+            $stmt->execute();
+            
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
+            
+            if ($user) {
+                // Generate a secure token
+                $token = bin2hex(random_bytes(32));
+                $token_expiry = date('Y-m-d H:i:s', strtotime('+1 hour'));
+                
+                // Store token in database
+                $stmt = $conn->prepare("
+                    INSERT INTO password_reset_tokens (email, token, user_type, expires_at) 
+                    VALUES (:email, :token, :user_type, :expires_at)
+                ");
+                $stmt->bindParam(':email', $email);
+                $stmt->bindParam(':token', $token);
+                $stmt->bindParam(':user_type', $user['user_type']);
+                $stmt->bindParam(':expires_at', $token_expiry);
+                $stmt->execute();
+                
+                // Generate reset link
+                $reset_link = "http://" . $_SERVER['HTTP_HOST'] . dirname($_SERVER['PHP_SELF']) . "/reset_password.php?token=$token";
+                
+                // Store reset link in session to display in modal
+                $_SESSION['reset_data'] = [
+                    'link' => $reset_link,
+                    'email' => $email,
+                    'name' => $user['fname'] . ' ' . $user['lname']
+                ];
+                
+                header("Location: LNS.php?reset_sent=true");
+                exit();
+                
+            } else {
+                // Email doesn't exist, but we don't reveal this to prevent email enumeration
+                $_SESSION['generic_message'] = "If your email is registered, password reset instructions would be provided.";
+                header("Location: LNS.php?reset_sent=true");
+                exit();
+            }
         }
     } catch (Exception $e) {
         $error = $e->getMessage();
     }
+}
+
+// Handle password reset form (if coming from reset_password.php)
+if (isset($_GET['reset_success'])) {
+    $success_message = "Your password has been reset successfully. You can now login with your new password.";
 }
 
 // Generate Google OAuth URL
@@ -591,7 +701,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
         }
 
         .toggle-link {
-            margin-top: 20px;
+            margin-top: 15px;
             text-align: center;
             color: #666;
             font-size: 14px;
@@ -607,6 +717,24 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
 
         .toggle-link a:hover {
             color: #3367d6;
+            text-decoration: underline;
+        }
+
+        .forgot-password-link {
+            margin-top: 5px;
+            text-align: center;
+            color: #666;
+            font-size: 13px;
+        }
+
+        .forgot-password-link a {
+            color: #666;
+            text-decoration: none;
+            transition: color 0.3s;
+        }
+
+        .forgot-password-link a:hover {
+            color: #4285f4;
             text-decoration: underline;
         }
 
@@ -647,6 +775,276 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
             color: #856404;
         }
 
+        /* Modal Styles */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        .modal-content {
+            background-color: white;
+            margin: 10% auto;
+            border-radius: 16px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+            animation: slideIn 0.3s;
+            overflow: hidden;
+        }
+
+        @keyframes slideIn {
+            from { transform: translateY(-50px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        .modal-header {
+            padding: 25px 30px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, #4285f4 0%, #3367d6 100%);
+            color: white;
+        }
+
+        .modal-header h2 {
+            font-size: 24px;
+            font-weight: 600;
+            margin: 0;
+        }
+
+        .close-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 20px;
+            transition: all 0.3s;
+        }
+
+        .close-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        .modal-body {
+            padding: 30px;
+        }
+
+        .modal-footer {
+            padding: 20px 30px;
+            border-top: 1px solid #e2e8f0;
+            text-align: right;
+        }
+
+        .modal-btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+
+        .modal-btn-primary {
+            background: #4285f4;
+            color: white;
+        }
+
+        .modal-btn-primary:hover {
+            background: #3367d6;
+        }
+
+        .modal-btn-secondary {
+            background: #f8f9fa;
+            color: #666;
+            margin-right: 10px;
+        }
+
+        .modal-btn-secondary:hover {
+            background: #e9ecef;
+        }
+
+        /* Restriction Modal Styles */
+        .restriction-modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+
+        .restriction-modal-content {
+            background-color: white;
+            margin: 10% auto;
+            border-radius: 16px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        .restriction-modal-header {
+            padding: 25px 30px;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+            color: white;
+        }
+
+        .restriction-icon {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .restriction-icon i {
+            font-size: 64px;
+            color: #ef4444;
+        }
+
+        .restriction-details {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+
+        .restriction-details h4 {
+            color: #dc2626;
+            margin-bottom: 10px;
+            font-size: 18px;
+        }
+
+        .restriction-info {
+            margin-bottom: 10px;
+        }
+
+        .restriction-info p {
+            margin-bottom: 5px;
+            color: #7f1d1d;
+        }
+
+        .restriction-info strong {
+            color: #dc2626;
+        }
+
+        .contact-support {
+            background: #fffbeb;
+            border: 1px solid #fed7aa;
+            border-radius: 10px;
+            padding: 15px;
+            text-align: center;
+        }
+
+        .contact-support h5 {
+            color: #ea580c;
+            margin-bottom: 10px;
+        }
+
+        .contact-support p {
+            color: #9a3412;
+            margin-bottom: 5px;
+            font-size: 14px;
+        }
+
+        /* Reset Link Modal Styles */
+        .reset-link-container {
+            background: #e8f4fd;
+            border: 1px solid #b3d7ff;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            word-break: break-all;
+        }
+        
+        .reset-link-container h4 {
+            color: #1a73e8;
+            font-size: 16px;
+            margin-bottom: 15px;
+            font-weight: 600;
+        }
+        
+        .reset-link-container p {
+            margin-bottom: 10px;
+            color: #333;
+            font-size: 14px;
+        }
+        
+        .reset-link {
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            padding: 12px;
+            margin: 15px 0;
+            font-size: 14px;
+            word-break: break-all;
+            font-family: 'Courier New', monospace;
+            color: #1a73e8;
+            background-color: #f8f9fa;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+        
+        .reset-instructions {
+            font-size: 13px;
+            color: #666;
+            margin-top: 15px;
+            line-height: 1.6;
+            padding-top: 15px;
+            border-top: 1px solid #e2e8f0;
+        }
+        
+        .reset-instructions p {
+            margin-bottom: 8px;
+            color: #555;
+        }
+        
+        .copy-btn {
+            background: #4285f4;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: background 0.3s;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+        .copy-btn:hover {
+            background: #3367d6;
+        }
+
+        .copy-btn.success {
+            background: #10b981;
+        }
+
         @media (max-width: 900px) {
             .container {
                 flex-direction: column;
@@ -679,6 +1077,84 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
     </style>
 </head>
 <body>
+    <!-- Forgot Password Modal -->
+    <div id="forgotPasswordModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Reset Password</h2>
+                <button class="close-btn" onclick="closeForgotPasswordModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p>Enter your email address to receive password reset instructions.</p>
+                <form id="forgot-password-form" method="POST">
+                    <div class="input-group">
+                        <div class="signup-label">Email Address</div>
+                        <input type="email" name="reset_email" placeholder="your@email.com" required>
+                    </div>
+                    <button type="submit" class="submit-btn">Get Reset Link</button>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn modal-btn-secondary" onclick="closeForgotPasswordModal()">Cancel</button>
+                <button class="modal-btn modal-btn-primary" type="submit" form="forgot-password-form">Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Restriction Modal -->
+    <div id="restrictionModal" class="restriction-modal">
+        <div class="restriction-modal-content">
+            <div class="restriction-modal-header">
+                <h2>Account Restricted</h2>
+                <button class="close-btn" onclick="closeRestrictionModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="restriction-icon">
+                    <i class="fas fa-ban"></i>
+                </div>
+                
+                <div class="restriction-details">
+                    <h4>Your account has been temporarily restricted</h4>
+                    <div class="restriction-info">
+                        <p><strong>Reason:</strong> <span id="restrictionReason">Violation of terms of service</span></p>
+                        <p><strong>Restriction End:</strong> <span id="restrictionEnd">January 1, 2024</span></p>
+                        <p><strong>Account Type:</strong> <span id="restrictionAccountType">User</span></p>
+                    </div>
+                </div>
+                
+                <div class="contact-support">
+                    <h5>Need Help?</h5>
+                    <p>If you believe this is a mistake or have any questions,</p>
+                    <p>please contact our support team:</p>
+                    <p><strong>Email:</strong> support@goride.com</p>
+                    <p><strong>Phone:</strong> +1 (555) 123-4567</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reset Link Modal -->
+    <div id="resetLinkModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Password Reset Link</h2>
+                <button class="close-btn" onclick="closeResetLinkModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div id="resetLinkContent"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn modal-btn-secondary" onclick="closeResetLinkModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
     <div class="container">
         <div class="column left-column">
             <div class="image-container">
@@ -689,18 +1165,41 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
         </div>
 
         <div class="column right-column">
-            <!-- Setup Notice -->
-            <?php if ($google_client_id === 'YOUR_ACTUAL_GOOGLE_CLIENT_ID.apps.googleusercontent.com'): ?>
-                <div class="setup-notice">
-                    <strong>Setup Required:</strong> You need to configure Google OAuth. See instructions below.
-                </div>
-            <?php endif; ?>
 
             <!-- Display error messages -->
             <?php if (isset($login_error)): ?>
                 <div class="alert alert-danger"><?php echo $login_error; ?></div>
             <?php elseif (isset($error)): ?>
                 <div class="alert alert-danger"><?php echo $error; ?></div>
+            <?php endif; ?>
+
+            <!-- Display session errors -->
+            <?php if (isset($_SESSION['error'])): ?>
+                <div class="alert alert-danger"><?php echo $_SESSION['error']; unset($_SESSION['error']); ?></div>
+            <?php endif; ?>
+
+            <!-- Display success messages -->
+            <?php if (isset($success_message) || isset($_SESSION['success_message'])): ?>
+                <div class="alert alert-success">
+                    <?php 
+                    if (isset($success_message)) {
+                        echo $success_message;
+                    } elseif (isset($_SESSION['success_message'])) {
+                        echo $_SESSION['success_message'];
+                        unset($_SESSION['success_message']);
+                    }
+                    ?>
+                </div>
+            <?php endif; ?>
+
+            <!-- Display generic message -->
+            <?php if (isset($_SESSION['generic_message'])): ?>
+                <div class="alert alert-info">
+                    <?php 
+                    echo $_SESSION['generic_message'];
+                    unset($_SESSION['generic_message']);
+                    ?>
+                </div>
             <?php endif; ?>
 
             <!-- Login Form -->
@@ -720,6 +1219,10 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                     </div>
                     <button type="submit" class="submit-btn">Login</button>
                 </form>
+
+                <div class="forgot-password-link">
+                    <a href="#" onclick="showForgotPasswordModal()">Forgot your password?</a>
+                </div>
 
                 <div class="divider"></div>
 
@@ -807,6 +1310,8 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
     <!-- Ionicons scripts -->
     <script type="module" src="https://unpkg.com/ionicons@7.1.0/dist/ionicons/ionicons.esm.js"></script>
     <script nomodule src="https://unpkg.com/ionicons@7.1.0/dist/ionicons/ionicons.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
     <script>
         // Form toggle functionality
@@ -829,33 +1334,181 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
         const loginPassword = document.getElementById('loginPassword');
         const loginEyeIcon = document.getElementById('loginEyeIcon');
 
-        toggleLoginPassword.addEventListener('click', function() {
-            const type = loginPassword.getAttribute('type') === 'password' ? 'text' : 'password';
-            loginPassword.setAttribute('type', type);
-            loginEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
-        });
+        if (toggleLoginPassword && loginPassword && loginEyeIcon) {
+            toggleLoginPassword.addEventListener('click', function() {
+                const type = loginPassword.getAttribute('type') === 'password' ? 'text' : 'password';
+                loginPassword.setAttribute('type', type);
+                loginEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
+            });
+        }
 
         // Password toggle functionality for signup form
         const toggleSignupPassword = document.getElementById('toggleSignupPassword');
         const signupPassword = document.getElementById('signupPassword');
         const signupEyeIcon = document.getElementById('signupEyeIcon');
 
-        toggleSignupPassword.addEventListener('click', function() {
-            const type = signupPassword.getAttribute('type') === 'password' ? 'text' : 'password';
-            signupPassword.setAttribute('type', type);
-            signupEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
-        });
+        if (toggleSignupPassword && signupPassword && signupEyeIcon) {
+            toggleSignupPassword.addEventListener('click', function() {
+                const type = signupPassword.getAttribute('type') === 'password' ? 'text' : 'password';
+                signupPassword.setAttribute('type', type);
+                signupEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
+            });
+        }
 
         // Password toggle functionality for confirm password
         const toggleConfirmPassword = document.getElementById('toggleConfirmPassword');
         const confirmPassword = document.getElementById('confirmPassword');
         const confirmEyeIcon = document.getElementById('confirmEyeIcon');
 
-        toggleConfirmPassword.addEventListener('click', function() {
-            const type = confirmPassword.getAttribute('type') === 'password' ? 'text' : 'password';
-            confirmPassword.setAttribute('type', type);
-            confirmEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
-        });
+        if (toggleConfirmPassword && confirmPassword && confirmEyeIcon) {
+            toggleConfirmPassword.addEventListener('click', function() {
+                const type = confirmPassword.getAttribute('type') === 'password' ? 'text' : 'password';
+                confirmPassword.setAttribute('type', type);
+                confirmEyeIcon.setAttribute('name', type === 'password' ? 'eye-off-outline' : 'eye-outline');
+            });
+        }
+
+        // Forgot Password Modal Functions
+        function showForgotPasswordModal() {
+            document.getElementById('forgotPasswordModal').style.display = 'block';
+            // Clear any existing messages
+            document.querySelectorAll('.alert').forEach(el => el.remove());
+        }
+
+        function closeForgotPasswordModal() {
+            document.getElementById('forgotPasswordModal').style.display = 'none';
+        }
+
+        // Reset Link Modal Functions
+        function showResetLinkModal() {
+            document.getElementById('resetLinkModal').style.display = 'block';
+        }
+
+        function closeResetLinkModal() {
+            document.getElementById('resetLinkModal').style.display = 'none';
+        }
+
+        // Copy reset link to clipboard
+        function copyResetLink() {
+            const resetLink = document.getElementById('resetLink').textContent;
+            const copyBtn = document.getElementById('copyBtn');
+            
+            navigator.clipboard.writeText(resetLink).then(function() {
+                // Change button to success state
+                copyBtn.textContent = 'Copied!';
+                copyBtn.classList.add('success');
+                
+                // Reset button after 2 seconds
+                setTimeout(function() {
+                    copyBtn.textContent = 'Copy Reset Link';
+                    copyBtn.classList.remove('success');
+                }, 2000);
+            }).catch(function(err) {
+                console.error('Could not copy text: ', err);
+                // Fallback for older browsers
+                const textArea = document.createElement('textarea');
+                textArea.value = resetLink;
+                document.body.appendChild(textArea);
+                textArea.select();
+                document.execCommand('copy');
+                document.body.removeChild(textArea);
+                
+                // Change button to success state
+                copyBtn.textContent = 'Copied!';
+                copyBtn.classList.add('success');
+                
+                // Reset button after 2 seconds
+                setTimeout(function() {
+                    copyBtn.textContent = 'Copy Reset Link';
+                    copyBtn.classList.remove('success');
+                }, 2000);
+            });
+        }
+
+        // Restriction Modal Functions
+        function showRestrictionModal(reason, endDate, accountType) {
+            document.getElementById('restrictionReason').textContent = reason;
+            document.getElementById('restrictionEnd').textContent = endDate;
+            document.getElementById('restrictionAccountType').textContent = accountType;
+            document.getElementById('restrictionModal').style.display = 'block';
+        }
+
+        function closeRestrictionModal() {
+            document.getElementById('restrictionModal').style.display = 'none';
+        }
+
+        // Close modals when clicking outside
+        window.onclick = function(event) {
+            const forgotPasswordModal = document.getElementById('forgotPasswordModal');
+            const restrictionModal = document.getElementById('restrictionModal');
+            const resetLinkModal = document.getElementById('resetLinkModal');
+            
+            if (event.target === forgotPasswordModal) {
+                closeForgotPasswordModal();
+            }
+            if (event.target === restrictionModal) {
+                closeRestrictionModal();
+            }
+            if (event.target === resetLinkModal) {
+                closeResetLinkModal();
+            }
+        }
+
+        // Check if reset_sent parameter is in URL
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            
+            // Check for reset link modal
+            if (urlParams.get('reset_sent') === 'true') {
+                <?php if (isset($_SESSION['reset_data'])): ?>
+                    // Build the reset link content
+                    const resetContent = `
+                        <div class="reset-link-container">
+                            <p>Hello <strong><?php echo htmlspecialchars($_SESSION['reset_data']['name']); ?></strong>,</p>
+                            <p>Here's your password reset link for <strong><?php echo htmlspecialchars($_SESSION['reset_data']['email']); ?></strong>:</p>
+                            <div class="reset-link" id="resetLink">
+                                <?php echo htmlspecialchars($_SESSION['reset_data']['link']); ?>
+                            </div>
+                            <button class="copy-btn" id="copyBtn" onclick="copyResetLink()">Copy Reset Link</button>
+                            <div class="reset-instructions">
+                                <p><strong>Instructions:</strong></p>
+                                <p>1. Click the link above or copy and paste it into your browser</p>
+                                <p>2. You will be taken to a password reset page</p>
+                                <p>3. Enter your new password twice to confirm</p>
+                                <p>4. Click "Reset Password" to complete the process</p>
+                                <p><em>This link will expire in 1 hour.</em></p>
+                            </div>
+                        </div>
+                    `;
+                    
+                    // Insert content into modal
+                    document.getElementById('resetLinkContent').innerHTML = resetContent;
+                    
+                    // Show the modal
+                    showResetLinkModal();
+                    
+                    <?php unset($_SESSION['reset_data']); ?>
+                <?php endif; ?>
+            }
+            
+            // Check for restriction modal
+            if (urlParams.get('restricted') === 'true') {
+                <?php if (isset($_SESSION['restricted_user'])): ?>
+                    showRestrictionModal(
+                        '<?php echo $_SESSION['restricted_user']['reason']; ?>',
+                        '<?php echo date('F j, Y g:i A', strtotime($_SESSION['restricted_user']['end_date'])); ?>',
+                        '<?php echo ucfirst($_SESSION['restricted_user']['user_type']); ?>'
+                    );
+                    <?php unset($_SESSION['restricted_user']); ?>
+                <?php endif; ?>
+            }
+            
+            // Clear URL parameters after reading them
+            if (window.history.replaceState) {
+                const cleanURL = window.location.protocol + "//" + window.location.host + window.location.pathname;
+                window.history.replaceState({}, document.title, cleanURL);
+            }
+        }
     </script>
 </body>
 </html>
