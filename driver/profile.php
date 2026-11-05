@@ -11,7 +11,7 @@ $recent_notifications = [];
 $online_status = 0; // Added online status variable
 
 // File upload configuration
-$upload_dir = "uploads/drivers/";
+$upload_dir = base_path('uploads/drivers/');
 if (!file_exists($upload_dir)) {
     mkdir($upload_dir, 0777, true);
 }
@@ -166,22 +166,23 @@ try {
                 $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
                 $filename = 'driver_' . $_SESSION['user_id'] . '_' . time() . '.' . $file_extension;
                 $destination = $upload_dir . $filename;
+                $profile_picture_path = 'uploads/drivers/' . $filename;
 
                 // Move uploaded file
                 if (move_uploaded_file($file_tmp, $destination)) {
                     // Delete old profile picture if exists
-                    if (!empty($driver['profile_picture']) && file_exists($driver['profile_picture'])) {
-                        unlink($driver['profile_picture']);
+                    if (!empty($driver['profile_picture']) && file_exists(base_path($driver['profile_picture']))) {
+                        unlink(base_path($driver['profile_picture']));
                     }
 
                     // Update database with new profile picture path
                     $stmt = $conn->prepare("UPDATE drivers SET profile_picture = :profile_picture WHERE driver_id = :driver_id");
-                    $stmt->bindParam(':profile_picture', $destination);
+                    $stmt->bindParam(':profile_picture', $profile_picture_path);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                     $stmt->execute();
 
                     // Update driver data in memory
-                    $driver['profile_picture'] = $destination;
+                    $driver['profile_picture'] = $profile_picture_path;
                     $success_message = "Profile picture updated successfully!";
 
                     // Create notification
@@ -223,22 +224,23 @@ try {
                 $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
                 $filename = 'license_' . $_SESSION['user_id'] . '_' . time() . '.' . $file_extension;
                 $destination = $upload_dir . $filename;
+                $license_path = 'uploads/drivers/' . $filename;
 
                 // Move uploaded file
                 if (move_uploaded_file($file_tmp, $destination)) {
                     // Delete old license document if exists
-                    if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
-                        unlink($driver['license_document']);
+                    if (!empty($driver['license_document']) && file_exists(base_path($driver['license_document']))) {
+                        unlink(base_path($driver['license_document']));
                     }
 
                     // Update database with new license document path
                     $stmt = $conn->prepare("UPDATE drivers SET license_document = :license_document WHERE driver_id = :driver_id");
-                    $stmt->bindParam(':license_document', $destination);
+                    $stmt->bindParam(':license_document', $license_path);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                     $stmt->execute();
 
                     // Update driver data in memory
-                    $driver['license_document'] = $destination;
+                    $driver['license_document'] = $license_path;
                     $success_message = $success_message ? $success_message . " License document uploaded successfully!" : "License document uploaded successfully!";
 
                     // Create notification
@@ -260,8 +262,8 @@ try {
 
         // Handle remove avatar request
         if (isset($_POST['remove_avatar']) && $_POST['remove_avatar'] == '1') {
-            if (!empty($driver['profile_picture']) && file_exists($driver['profile_picture'])) {
-                unlink($driver['profile_picture']);
+            if (!empty($driver['profile_picture']) && file_exists(base_path($driver['profile_picture']))) {
+                unlink(base_path($driver['profile_picture']));
             }
 
             $stmt = $conn->prepare("UPDATE drivers SET profile_picture = NULL WHERE driver_id = :driver_id");
@@ -284,8 +286,8 @@ try {
 
         // Handle remove license request
         if (isset($_POST['remove_license']) && $_POST['remove_license'] == '1') {
-            if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
-                unlink($driver['license_document']);
+            if (!empty($driver['license_document']) && file_exists(base_path($driver['license_document']))) {
+                unlink(base_path($driver['license_document']));
             }
 
             $stmt = $conn->prepare("UPDATE drivers SET license_document = NULL WHERE driver_id = :driver_id");
@@ -1336,7 +1338,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver['profile_picture'])): ?>
-                    <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="Profile" class="avatar-image">
+                    <img src="<?php echo e(media_url($driver['profile_picture'])); ?>" alt="Profile" class="avatar-image">
                 <?php else: ?>
                     <div class="avatar-initials" style="background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);">
                         <span><?php echo getInitials($driver['full_name']); ?></span>
@@ -1513,7 +1515,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             <div class="profile-header">
                 <div class="profile-avatar" onclick="document.getElementById('avatarUpload').click()">
                     <?php if (!empty($driver['profile_picture'])): ?>
-                        <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="Profile" class="avatar-image">
+                        <img src="<?php echo e(media_url($driver['profile_picture'])); ?>" alt="Profile" class="avatar-image">
                     <?php else: ?>
                         <div class="avatar-initials" style="background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);">
                             <span><?php echo getInitials($driver['full_name']); ?></span>
@@ -1635,8 +1637,8 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                                 <?php if (!empty($driver['license_document'])): ?>
                                     <div class="license-document-preview">
                                         <p><strong>Uploaded License:</strong></p>
-                                        <a href="<?php echo htmlspecialchars($driver['license_document']); ?>" target="_blank">
-                                            <img src="<?php echo htmlspecialchars($driver['license_document']); ?>" alt="License Document" style="max-width: 200px;">
+                                        <a href="<?php echo e(media_url($driver['license_document'])); ?>" target="_blank">
+                                            <img src="<?php echo e(media_url($driver['license_document'])); ?>" alt="License Document" style="max-width: 200px;">
                                         </a>
                                         <p class="text-muted" style="font-size: 0.8rem; margin-top: 5px;">
                                             Click image to view full size

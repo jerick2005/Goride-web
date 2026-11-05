@@ -1184,7 +1184,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver['profile_picture'])): ?>
-                    <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="Profile" class="avatar-image">
+                    <img src="<?php echo e(media_url($driver['profile_picture'])); ?>" alt="Profile" class="avatar-image">
                 <?php else: ?>
                     <div class="avatar-initials" style="background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);">
                         <span><?php echo getInitials($driver['full_name']); ?></span>

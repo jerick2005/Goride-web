@@ -990,7 +990,7 @@ function getInitials($fname, $lname) {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
-                    <img src="<?php echo htmlspecialchars($passenger_info['profile_image']); ?>" alt="Profile Image">
+                    <img src="<?php echo e(media_url($passenger_info['profile_image'])); ?>" alt="Profile Image">
                 <?php else: ?>
                     <span><?php echo getInitials($passenger_info['fname'], $passenger_info['lname']); ?></span>
                 <?php endif; ?>

@@ -157,7 +157,7 @@ try {
                     } else {
                         // Generate unique filename
                         $new_filename = 'evidence_' . uniqid() . '_' . time() . '.' . $file_ext;
-                        $upload_dir = '../uploads/reports/';
+                        $upload_dir = base_path('uploads/reports/');
 
                         // Create directory if it doesn't exist
                         if (!file_exists($upload_dir)) {
@@ -1276,7 +1276,7 @@ function getStatusBadgeClass($status) {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
-                    <img src="<?php echo htmlspecialchars($passenger_info['profile_image']); ?>" alt="Profile Image" id="sidebar-avatar">
+                    <img src="<?php echo e(media_url($passenger_info['profile_image'])); ?>" alt="Profile Image" id="sidebar-avatar">
                 <?php else: ?>
                     <span id="sidebar-initials"><?php echo getInitials($passenger_info['fname'], $passenger_info['lname']); ?></span>
                 <?php endif; ?>
@@ -1725,6 +1725,7 @@ function getStatusBadgeClass($status) {
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
+        const appBase = <?php echo json_encode(app_base_url()); ?>;
         $(document).ready(function() {
             // Toggle sidebar on mobile
             $('#sidebarToggle').on('click', function() {
@@ -1950,7 +1951,7 @@ function getStatusBadgeClass($status) {
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Evidence</h4>
-                    <img src="../${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('../${data.evidence_image}', '_blank')" style="cursor: pointer;">
+                    <img src="${appBase}/${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('${appBase}/${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
 

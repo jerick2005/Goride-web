@@ -1916,6 +1916,8 @@ function getStatusBadgeClass($status) {
     </div>
 
     <script>
+        const appBase = <?php echo json_encode(app_base_url()); ?>;
+
         // Notification Panel Toggle
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
@@ -2049,7 +2051,7 @@ function getStatusBadgeClass($status) {
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Evidence</h4>
-                    <img src="${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('${data.evidence_image}', '_blank')" style="cursor: pointer;">
+                    <img src="${appBase}/${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('${appBase}/${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
 

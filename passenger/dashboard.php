@@ -192,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
                         'license_number' => $driver_data['license_number'] ?: 'Not provided',
                         'vehicle_type' => $driver_data['vehicle_type'] ?: 'Not specified',
                         'vehicle_plate' => $driver_data['vehicle_plate'] ?: 'Not provided',
-                        'profile_picture' => $driver_data['profile_picture'],
+                        'profile_picture' => media_url($driver_data['profile_picture']),
                         'rating' => number_format($driver_data['driver_rating'], 1),
                         'total_rides' => $driver_stats['total_completed_rides'] ?? 0,
                         'total_earnings' => number_format($driver_stats['total_earnings'] ?? 0, 2),
@@ -450,8 +450,8 @@ function getInitials($fname, $lname) {
 function getDriverAvatar($driver, $size = 'small') {
     $class = $size === 'small' ? 'driver-avatar-small' : 'driver-avatar';
 
-    if (!empty($driver['profile_picture']) && file_exists($driver['profile_picture'])) {
-        return '<div class="' . $class . '"><img src="' . htmlspecialchars($driver['profile_picture']) . '" alt="' . htmlspecialchars($driver['fname'] . ' ' . $driver['lname']) . '"></div>';
+    if (!empty($driver['profile_picture']) && file_exists(base_path($driver['profile_picture']))) {
+        return '<div class="' . $class . '"><img src="' . e(media_url($driver['profile_picture'])) . '" alt="' . htmlspecialchars($driver['fname'] . ' ' . $driver['lname']) . '"></div>';
     } else {
         $initials = getInitials($driver['fname'], $driver['lname']);
         return '<div class="' . $class . '"><span>' . $initials . '</span></div>';
@@ -2155,7 +2155,7 @@ function getDriverAvatar($driver, $size = 'small') {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
-                    <img src="<?php echo htmlspecialchars($passenger_info['profile_image']); ?>" alt="Profile Image">
+                    <img src="<?php echo e(media_url($passenger_info['profile_image'])); ?>" alt="Profile Image">
                 <?php else: ?>
                     <span><?php echo getInitials($passenger_info['fname'], $passenger_info['lname']); ?></span>
                 <?php endif; ?>
@@ -2403,10 +2403,10 @@ function getDriverAvatar($driver, $size = 'small') {
                                          data-driver-vehicle="<?php echo htmlspecialchars($driver['vehicle_type'] . ' (' . $driver['vehicle_plate'] . ')'); ?>"
                                          data-driver-rating="<?php echo $driver['rating']; ?>"
                                          data-driver-rides="<?php echo $driver['total_rides']; ?>"
-                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? htmlspecialchars($driver['profile_picture']) : ''; ?>"
+                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? e(media_url($driver['profile_picture'])) : ''; ?>"
                                          data-driver-initials="<?php echo getInitials($driver['fname'], $driver['lname']); ?>">
                                         <?php if (!empty($driver['profile_picture'])): ?>
-                                            <img src="<?php echo htmlspecialchars($driver['profile_picture']); ?>" alt="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>">
+                                            <img src="<?php echo e(media_url($driver['profile_picture'])); ?>" alt="<?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?>">
                                         <?php else: ?>
                                             <span><?php echo getInitials($driver['fname'], $driver['lname']); ?></span>
                                         <?php endif; ?>
@@ -2421,7 +2421,7 @@ function getDriverAvatar($driver, $size = 'small') {
                                          data-driver-vehicle="<?php echo htmlspecialchars($driver['vehicle_type'] . ' (' . $driver['vehicle_plate'] . ')'); ?>"
                                          data-driver-rating="<?php echo $driver['rating']; ?>"
                                          data-driver-rides="<?php echo $driver['total_rides']; ?>"
-                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? htmlspecialchars($driver['profile_picture']) : ''; ?>"
+                                         data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? e(media_url($driver['profile_picture'])) : ''; ?>"
                                          data-driver-initials="<?php echo getInitials($driver['fname'], $driver['lname']); ?>">
                                         <h5><?php echo htmlspecialchars($driver['fname'] . ' ' . $driver['lname']); ?></h5>
                                         <p>
@@ -2445,7 +2445,7 @@ function getDriverAvatar($driver, $size = 'small') {
                                                     data-driver-vehicle="<?php echo htmlspecialchars($driver['vehicle_type'] . ' (' . $driver['vehicle_plate'] . ')'); ?>"
                                                     data-driver-rating="<?php echo $driver['rating']; ?>"
                                                     data-driver-rides="<?php echo $driver['total_rides']; ?>"
-                                                    data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? htmlspecialchars($driver['profile_picture']) : ''; ?>"
+                                                    data-driver-avatar="<?php echo !empty($driver['profile_picture']) ? e(media_url($driver['profile_picture'])) : ''; ?>"
                                                     data-driver-initials="<?php echo getInitials($driver['fname'], $driver['lname']); ?>">
                                                 <i class="fas fa-motorcycle me-2"></i> Request Ride
                                             </button>

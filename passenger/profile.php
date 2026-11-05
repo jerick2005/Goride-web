@@ -13,7 +13,7 @@ $unread_notifications_count = 0;
 $recent_notifications = [];
 
 // File upload configuration
-$upload_dir = 'uploads/';
+$upload_dir = base_path('uploads/passengers/');
 $allowed_types = ['jpg', 'jpeg', 'png', 'gif'];
 $max_size = 2 * 1024 * 1024; // 2MB
 
@@ -142,11 +142,11 @@ try {
 
                         if (move_uploaded_file($file_tmp, $destination)) {
                             // Delete old profile image if it exists
-                            if (!empty($passenger_info['profile_image']) && file_exists($passenger_info['profile_image'])) {
-                                unlink($passenger_info['profile_image']);
+                            if (!empty($passenger_info['profile_image']) && file_exists(base_path($passenger_info['profile_image']))) {
+                                unlink(base_path($passenger_info['profile_image']));
                             }
 
-                            $profile_image = $destination;
+                            $profile_image = 'uploads/passengers/' . $new_filename;
                             $success_message = "Profile image updated successfully! ";
                         } else {
                             $error_message = "Failed to upload profile image.";
@@ -1211,7 +1211,7 @@ function getInitials($fname, $lname) {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
-                    <img src="<?php echo htmlspecialchars($passenger_info['profile_image']); ?>" alt="Profile Image" id="sidebar-avatar">
+                    <img src="<?php echo e(media_url($passenger_info['profile_image'])); ?>" alt="Profile Image" id="sidebar-avatar">
                 <?php else: ?>
                     <span id="sidebar-initials"><?php echo getInitials($passenger_info['fname'], $passenger_info['lname']); ?></span>
                 <?php endif; ?>
@@ -1388,7 +1388,7 @@ function getInitials($fname, $lname) {
                 <div class="avatar-upload">
                     <div class="profile-avatar">
                         <?php if (!empty($passenger_info['profile_image'])): ?>
-                            <img src="<?php echo htmlspecialchars($passenger_info['profile_image']); ?>" alt="Profile Image" id="profile-avatar-img">
+                            <img src="<?php echo e(media_url($passenger_info['profile_image'])); ?>" alt="Profile Image" id="profile-avatar-img">
                         <?php else: ?>
                             <span id="profile-initials"><?php echo getInitials($passenger_info['fname'], $passenger_info['lname']); ?></span>
                         <?php endif; ?>

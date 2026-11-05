@@ -821,7 +821,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                     <!-- Driver Avatar -->
                     <div class="driver-avatar-large">
                         <?php if (!empty($driver_info['profile_picture'])): ?>
-                            <img src="<?php echo htmlspecialchars($driver_info['profile_picture']); ?>" alt="<?php echo $driver_full_name; ?>">
+                            <img src="<?php echo e(media_url($driver_info['profile_picture'])); ?>" alt="<?php echo $driver_full_name; ?>">
                         <?php else: ?>
                             <span><?php echo $driver_initials; ?></span>
                         <?php endif; ?>
@@ -1023,7 +1023,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <div class="review-header">
                                                 <div class="reviewer-avatar">
                                                     <?php if (!empty($review['profile_image'])): ?>
-                                                        <img src="<?php echo htmlspecialchars($review['profile_image']); ?>" alt="<?php echo htmlspecialchars($review['fname'] . ' ' . $review['lname']); ?>">
+                                                        <img src="<?php echo e(media_url($review['profile_image'])); ?>" alt="<?php echo htmlspecialchars($review['fname'] . ' ' . $review['lname']); ?>">
                                                     <?php else: ?>
                                                         <span><?php echo getInitials($review['fname'], $review['lname']); ?></span>
                                                     <?php endif; ?>

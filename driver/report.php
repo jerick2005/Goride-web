@@ -181,7 +181,7 @@ try {
                     } else {
                         // Generate unique filename
                         $new_filename = 'evidence_' . uniqid() . '_' . time() . '.' . $file_ext;
-                        $upload_dir = '../uploads/reports/';
+                        $upload_dir = base_path('uploads/reports/');
 
                         // Create directory if it doesn't exist
                         if (!file_exists($upload_dir)) {
@@ -1364,7 +1364,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver_info['profile_picture'])): ?>
-                    <img src="<?php echo htmlspecialchars($driver_info['profile_picture']); ?>" alt="Profile" class="avatar-image">
+                    <img src="<?php echo e(media_url($driver_info['profile_picture'])); ?>" alt="Profile" class="avatar-image">
                 <?php else: ?>
                     <div class="avatar-initials" style="background: linear-gradient(135deg, var(--secondary) 0%, var(--secondary-light) 100%);">
                         <span><?php echo getInitials($driver_info['fname'], $driver_info['lname']); ?></span>
@@ -1815,6 +1815,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
+        const appBase = <?php echo json_encode(app_base_url()); ?>;
         $(document).ready(function() {
             // Toggle sidebar on mobile
             $('#sidebarToggle').on('click', function() {
@@ -2075,7 +2076,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Driver Evidence</h4>
-                    <img src="../${data.evidence_image}" alt="Driver Evidence" class="evidence-image" onclick="window.open('../${data.evidence_image}', '_blank')" style="cursor: pointer;">
+                    <img src="${appBase}/${data.evidence_image}" alt="Driver Evidence" class="evidence-image" onclick="window.open('${appBase}/${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
 
