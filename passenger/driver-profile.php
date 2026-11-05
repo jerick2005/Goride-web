@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in as passenger
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -27,7 +27,7 @@ try {
     
     // Check if driver_id is provided
     if (!isset($_GET['driver_id'])) {
-        header("Location: ../1homepage/homepage.php");
+        header("Location: ../passenger/dashboard.php");
         exit();
     }
     
@@ -817,7 +817,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
     <header class="profile-header">
         <div class="container">
             <div class="header-content">
-                <a href="../1homepage/homepage.php" class="back-button">
+                <a href="../passenger/dashboard.php" class="back-button">
                     <i class="fas fa-arrow-left"></i> Back to Dashboard
                 </a>
             </div>
@@ -1068,7 +1068,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             <p>Book <?php echo htmlspecialchars($driver_info['fname']); ?> for your next journey</p>
                             
                             <?php if ($driver_info['online_status'] == 1): ?>
-                                <a href="../1homepage/homepage.php?driver_id=<?php echo $driver_id; ?>" class="btn-action">
+                                <a href="../passenger/dashboard.php?driver_id=<?php echo $driver_id; ?>" class="btn-action">
                                     <i class="fas fa-motorcycle"></i> Request Ride Now
                                 </a>
                                 <p class="mt-3 mb-0" style="font-size: 0.9rem; opacity: 0.8;">

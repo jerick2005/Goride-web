@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: ../LNS.php");
+    header("Location: ../index.php");
     exit();
 }
 
@@ -110,7 +110,7 @@ try {
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Report.php");
+            header("Location: report.php");
             exit();
         }
         
@@ -120,7 +120,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Report.php");
+            header("Location: report.php");
             exit();
         }
         
@@ -128,7 +128,7 @@ try {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Report.php");
+            header("Location: report.php");
             exit();
         }
     }
@@ -358,7 +358,7 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
         }
         
-        /* FIXED: Non-scrollable Sidebar Styles - Made consistent with homepage.php and Profile.php */
+        /* FIXED: Non-scrollable Sidebar Styles - Made consistent with dashboard.php and profile.php */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -1276,7 +1276,7 @@ function getStatusBadgeClass($status) {
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation - Made consistent with homepage.php and Profile.php -->
+    <!-- Sidebar Navigation - Made consistent with dashboard.php and profile.php -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -1298,27 +1298,27 @@ function getStatusBadgeClass($status) {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="../1homepage/homepage.php" class="nav-link">
+                    <a href="../passenger/dashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="map.php" class="nav-link">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Report.php" class="nav-link active">
+                    <a href="report.php" class="nav-link active">
                         <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
@@ -1327,12 +1327,12 @@ function getStatusBadgeClass($status) {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="Aboutus.php" class="nav-link">
+                <a href="about.php" class="nav-link">
                     <i class="fas fa-info-circle"></i> About Us
                 </a>
             </div>
@@ -1890,7 +1890,7 @@ function getStatusBadgeClass($status) {
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report details...</div>';
             modal.style.display = 'block';
             
-            fetch('passenger_report_ajax.php?action=get_report_details&report_id=' + reportId)
+            fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
                     if (data.error) {

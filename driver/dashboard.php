@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in and is a driver
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -159,7 +159,7 @@ try {
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE driver_id = :driver_id AND is_read = 0");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: driverdashboard.php");
+            header("Location: dashboard.php");
             exit();
         }
         
@@ -169,7 +169,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: driverdashboard.php");
+            header("Location: dashboard.php");
             exit();
         }
         
@@ -177,7 +177,7 @@ try {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: driverdashboard.php");
+            header("Location: dashboard.php");
             exit();
         }
     }
@@ -1578,27 +1578,27 @@ function getRideTypeBadge($ride) {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="driverdashboard.php" class="nav-link active">
+                    <a href="dashboard.php" class="nav-link active">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="map.php" class="nav-link">
                         <i class="fas fa-map-marker-alt"></i> Live Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="driver_report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Passenger
                     </a>
                 </div>
@@ -1607,7 +1607,7 @@ function getRideTypeBadge($ride) {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
@@ -1719,7 +1719,7 @@ function getRideTypeBadge($ride) {
                 </div>
                 
                 <div class="notification-footer">
-                    <a href="driver_report.php" class="view-all-btn">View Driver Reports</a>
+                    <a href="report.php" class="view-all-btn">View Driver Reports</a>
                 </div>
             </div>
             
@@ -2119,7 +2119,7 @@ function getRideTypeBadge($ride) {
                     const isOnline = this.checked;
                     
                     $.ajax({
-                        url: 'driverdashboard.php',
+                        url: 'dashboard.php',
                         method: 'POST',
                         data: { online_status: isOnline },
                         success: function(response) {

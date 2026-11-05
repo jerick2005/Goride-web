@@ -10,7 +10,7 @@ $db_pass = '';
 // Google OAuth Configuration - YOU MUST REPLACE THESE WITH YOUR ACTUAL VALUES
 $google_client_id = 'YOUR_ACTUAL_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
 $google_client_secret = 'YOUR_ACTUAL_GOOGLE_CLIENT_SECRET';
-$google_redirect_uri = 'http://localhost/goride/LNS.php'; // Make sure this matches exactly in Google Console
+$google_redirect_uri = 'http://localhost/goride/index.php'; // Make sure this matches exactly in Google Console
 
 // Handle Google OAuth callback
 if (isset($_GET['code'])) {
@@ -99,7 +99,7 @@ if (isset($_GET['code'])) {
                         'end_date' => $user['restriction_end'],
                         'user_type' => $user['user_type']
                     ];
-                    header("Location: LNS.php?restricted=true");
+                    header("Location: index.php?restricted=true");
                     exit();
                 }
                 
@@ -109,19 +109,19 @@ if (isset($_GET['code'])) {
                     $_SESSION['admin_email'] = $user['email'];
                     $_SESSION['admin_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'admin';
-                    header("Location: admin/1admindashboard.php");
+                    header("Location: admin/dashboard.php");
                 } elseif ($user['user_type'] === 'driver') {
                     $_SESSION['user_id'] = $user['id'];
                     $_SESSION['user_email'] = $user['email'];
                     $_SESSION['user_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'driver';
-                    header("Location: DriverDash/driverdashboard.php");
+                    header("Location: driver/dashboard.php");
                 } else {
                     $_SESSION['user_id'] = $user['id'];
                     $_SESSION['user_email'] = $user['email'];
                     $_SESSION['user_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'passenger';
-                    header("Location: 1homepage/homepage.php");
+                    header("Location: passenger/dashboard.php");
                 }
                 exit();
             } else {
@@ -140,7 +140,7 @@ if (isset($_GET['code'])) {
                 if ($check_email->rowCount() > 0) {
                     // Email already exists, redirect to login
                     $_SESSION['error'] = "Email already registered. Please login instead.";
-                    header("Location: LNS.php");
+                    header("Location: index.php");
                     exit();
                 }
                 
@@ -169,7 +169,7 @@ if (isset($_GET['code'])) {
                     $_SESSION['user_type'] = 'passenger';
                     $_SESSION['google_login'] = true;
                     
-                    header("Location: 1homepage/homepage.php");
+                    header("Location: passenger/dashboard.php");
                     exit();
                 } else {
                     $error_info = $stmt->errorInfo();
@@ -181,7 +181,7 @@ if (isset($_GET['code'])) {
         }
     } catch (Exception $e) {
         $_SESSION['error'] = "Google authentication failed: " . $e->getMessage();
-        header("Location: LNS.php");
+        header("Location: index.php");
         exit();
     }
 }
@@ -222,7 +222,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'end_date' => $user['restriction_end'],
                         'user_type' => $user['user_type']
                     ];
-                    header("Location: LNS.php?restricted=true");
+                    header("Location: index.php?restricted=true");
                     exit();
                 }
                 
@@ -232,21 +232,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['admin_email'] = $user['email'];
                     $_SESSION['admin_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'admin';
-                    header("Location: admin/1admindashboard.php");
+                    header("Location: admin/dashboard.php");
                     exit();
                 } elseif ($user['user_type'] === 'driver') {
                     $_SESSION['user_id'] = $user['id'];
                     $_SESSION['user_email'] = $user['email'];
                     $_SESSION['user_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'driver';
-                    header("Location: DriverDash/driverdashboard.php");
+                    header("Location: driver/dashboard.php");
                     exit();
                 } else {
                     $_SESSION['user_id'] = $user['id'];
                     $_SESSION['user_email'] = $user['email'];
                     $_SESSION['user_name'] = $user['fname'] . ' ' . $user['lname'];
                     $_SESSION['user_type'] = 'passenger';
-                    header("Location: 1homepage/homepage.php");
+                    header("Location: passenger/dashboard.php");
                     exit();
                 }
             } else {
@@ -359,19 +359,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['admin_email'] = $email;
                     $_SESSION['admin_name'] = $first_name . ' ' . $last_name;
                     $_SESSION['user_type'] = 'admin';
-                    header("Location: admin/1admindashboard.php");
+                    header("Location: admin/dashboard.php");
                 } elseif ($user_type === 'driver') {
                     $_SESSION['user_id'] = $user_id;
                     $_SESSION['user_email'] = $email;
                     $_SESSION['user_name'] = $first_name . ' ' . $last_name;
                     $_SESSION['user_type'] = 'driver';
-                    header("Location: DriverDash/driverdashboard.php");
+                    header("Location: driver/dashboard.php");
                 } else {
                     $_SESSION['user_id'] = $user_id;
                     $_SESSION['user_email'] = $email;
                     $_SESSION['user_name'] = $first_name . ' ' . $last_name;
                     $_SESSION['user_type'] = 'passenger';
-                    header("Location: 1homepage/homepage.php");
+                    header("Location: passenger/dashboard.php");
                 }
                 exit();
                 
@@ -427,13 +427,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'name' => $user['fname'] . ' ' . $user['lname']
                 ];
                 
-                header("Location: LNS.php?reset_sent=true");
+                header("Location: index.php?reset_sent=true");
                 exit();
                 
             } else {
                 // Email doesn't exist, but we don't reveal this to prevent email enumeration
                 $_SESSION['generic_message'] = "If your email is registered, password reset instructions would be provided.";
-                header("Location: LNS.php?reset_sent=true");
+                header("Location: index.php?reset_sent=true");
                 exit();
             }
         }
@@ -1158,7 +1158,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
     <div class="container">
         <div class="column left-column">
             <div class="image-container">
-                <img src="IMG/Screenshot_2025-08-31_010158-removebg-preview__1_-removebg-preview (1).png" alt="Background Image">
+                <img src="assets/images/Screenshot_2025-08-31_010158-removebg-preview__1_-removebg-preview (1).png" alt="Background Image">
                 <div class="text-overlay">
                 </div>
             </div>

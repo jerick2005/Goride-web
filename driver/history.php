@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in and is a driver
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -14,15 +14,19 @@ $db_user = 'root';
 $db_pass = '';
 
 // Initialize variables
+$completed_rides = [];
+$pending_rides = [];
+$cancelled_rides = [];
+$scheduled_rides = [];
+$all_rides = [];
 $error = '';
 $success = '';
-$driver = [];
-$total_rides = 0;
-$total_earnings = 0;
-$active_ride = [];
 $unread_notifications_count = 0;
 $recent_notifications = [];
-$online_status = 0; // Added online status variable
+$online_status = 0;
+
+// Get filter parameter
+$filter = isset($_GET['filter']) ? $_GET['filter'] : 'all';
 
 try {
     $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
@@ -88,7 +92,7 @@ try {
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE driver_id = :driver_id AND is_read = 0");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Map.php");
+            header("Location: history.php?filter=" . $filter);
             exit();
         }
         
@@ -98,7 +102,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Map.php");
+            header("Location: history.php?filter=" . $filter);
             exit();
         }
         
@@ -106,12 +110,60 @@ try {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Map.php");
+            header("Location: history.php?filter=" . $filter);
             exit();
         }
     }
     
-    // Get driver stats
+    // FIXED SQL Query: Get ALL rides for this driver
+    // We get rides in 3 different ways to ensure we catch everything:
+    // 1. Rides where driver_id matches (directly assigned)
+    // 2. Rides where driver was invited (from ride_invitations)
+    // 3. Use UNION to combine results
+    
+    $stmt = $conn->prepare("
+        SELECT DISTINCT rb.*, p.fname, p.lname, p.phone, p.profile_image
+        FROM ride_bookings rb 
+        JOIN passengers p ON rb.passenger_id = p.passenger_id 
+        WHERE rb.driver_id = :driver_id 
+        OR rb.booking_id IN (
+            SELECT ri.booking_id 
+            FROM ride_invitations ri 
+            WHERE ri.driver_id = :driver_id
+        )
+        ORDER BY 
+            CASE 
+                WHEN rb.is_scheduled = 1 AND rb.booking_status = 'pending' THEN 1
+                WHEN rb.booking_status = 'in_progress' THEN 2
+                WHEN rb.booking_status = 'accepted' THEN 3
+                WHEN rb.booking_status = 'pending' THEN 4
+                ELSE 5
+            END,
+            rb.scheduled_time ASC,
+            rb.created_at DESC
+    ");
+    $stmt->bindParam(':driver_id', $_SESSION['user_id']);
+    $stmt->execute();
+    $all_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    // Filter rides based on status
+    $completed_rides = array_filter($all_rides, function($ride) {
+        return $ride['booking_status'] === 'completed';
+    });
+    
+    $pending_rides = array_filter($all_rides, function($ride) {
+        return in_array($ride['booking_status'], ['pending', 'accepted', 'in_progress']);
+    });
+    
+    $cancelled_rides = array_filter($all_rides, function($ride) {
+        return $ride['booking_status'] === 'cancelled';
+    });
+    
+    $scheduled_rides = array_filter($all_rides, function($ride) {
+        return $ride['is_scheduled'] == 1 && in_array($ride['booking_status'], ['pending', 'accepted', 'in_progress']);
+    });
+    
+    // Get driver stats with rating information
     $total_rides_stmt = $conn->prepare("
         SELECT COUNT(*) as total_rides 
         FROM ride_bookings 
@@ -130,23 +182,53 @@ try {
     $total_earnings_stmt->execute();
     $total_earnings = $total_earnings_stmt->fetch(PDO::FETCH_ASSOC)['total_earnings'] ?? 0;
     
-    // Get current active ride if any
-    $active_ride_stmt = $conn->prepare("
-        SELECT rb.*, p.fname, p.lname, p.phone
-        FROM ride_bookings rb 
-        JOIN passengers p ON rb.passenger_id = p.passenger_id 
-        WHERE rb.driver_id = :driver_id 
-        AND rb.booking_status IN ('accepted', 'in_progress')
-        LIMIT 1
+    // Get rating statistics
+    $rating_stats_stmt = $conn->prepare("
+        SELECT 
+            AVG(rating) as avg_rating,
+            COUNT(rating) as total_ratings,
+            COUNT(*) as total_completed_rides
+        FROM ride_bookings 
+        WHERE driver_id = :driver_id 
+        AND booking_status = 'completed'
     ");
-    $active_ride_stmt->bindParam(':driver_id', $_SESSION['user_id']);
-    $active_ride_stmt->execute();
-    $active_ride = $active_ride_stmt->fetch(PDO::FETCH_ASSOC);
+    $rating_stats_stmt->bindParam(':driver_id', $_SESSION['user_id']);
+    $rating_stats_stmt->execute();
+    $rating_stats = $rating_stats_stmt->fetch(PDO::FETCH_ASSOC);
+    
+    $avg_rating = $rating_stats['avg_rating'] ?? 0;
+    $total_ratings = $rating_stats['total_ratings'] ?? 0;
+    $total_completed_rides = $rating_stats['total_completed_rides'] ?? 0;
+    $rating_percentage = $total_completed_rides > 0 ? ($total_ratings / $total_completed_rides) * 100 : 0;
     
 } catch (PDOException $e) {
     $error = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
     $error = $e->getMessage();
+}
+
+// Function to get status badge class
+function getStatusBadgeClass($status) {
+    switch ($status) {
+        case 'pending': return 'status-pending';
+        case 'accepted': return 'status-accepted';
+        case 'in_progress': return 'status-in-progress';
+        case 'completed': return 'status-completed';
+        case 'cancelled': return 'status-cancelled';
+        default: return 'status-pending';
+    }
+}
+
+// Function to get status display text
+function getStatusText($status) {
+    switch ($status) {
+        case 'pending': return 'Pending';
+        case 'accepted': return 'Accepted';
+        case 'in_progress': return 'In Progress';
+        case 'completed': return 'Completed';
+        case 'cancelled': return 'Cancelled';
+        default: return ucfirst($status);
+    }
 }
 
 // Function to get initials from name
@@ -158,6 +240,21 @@ function getInitials($name) {
         $initials .= strtoupper(substr($n, 0, 1));
     }
     return substr($initials, 0, 2);
+}
+
+// Function to format scheduled time
+function formatScheduledTime($datetime) {
+    if (empty($datetime)) return '';
+    $date = new DateTime($datetime);
+    return $date->format('M j, Y g:i A');
+}
+
+// Function to check if scheduled ride is upcoming
+function isUpcomingScheduled($scheduled_time) {
+    if (empty($scheduled_time)) return false;
+    $now = new DateTime();
+    $scheduled = new DateTime($scheduled_time);
+    return $scheduled > $now;
 }
 
 // Create full name from fname and lname
@@ -172,12 +269,10 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GoRide - Live Map</title>
+    <title>GoRide - Driver History</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap">
-    <!-- Leaflet CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
         :root {
             --primary: #4285f4;
@@ -211,7 +306,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             transition: var(--transition);
         }
         
-        /* Sidebar Styles */
+        /* Sidebar Styles - Updated to match profile.php exactly */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -346,6 +441,31 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         .sidebar-footer {
             padding: 20px;
             width: 100%;
+        }
+        
+        /* Status indicators - Updated to match profile.php */
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        
+        .status-online {
+            background-color: #28a745;
+        }
+        
+        .status-offline {
+            background-color: #dc3545;
+        }
+        
+        .driver-status {
+            display: flex;
+            align-items: center;
+            margin-top: 5px;
+            font-size: 0.9rem;
+            color: white;
         }
         
         /* Main Content */
@@ -630,81 +750,6 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             color: white;
         }
         
-        /* Map Container */
-        .map-container {
-            position: relative;
-            height: 600px;
-            border-radius: var(--card-radius);
-            overflow: hidden;
-            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-            margin-bottom: 25px;
-        }
-        
-        #map {
-            width: 100%;
-            height: 100%;
-            border-radius: var(--card-radius);
-        }
-        
-        .map-overlay {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            right: 20px;
-            z-index: 1000;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        
-        .map-search {
-            background: white;
-            padding: 15px 20px;
-            border-radius: var(--element-radius);
-            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-            width: 100%;
-            max-width: 400px;
-        }
-        
-        .map-search input {
-            border: none;
-            width: 100%;
-            font-size: 1rem;
-            outline: none;
-        }
-        
-        .map-search input::placeholder {
-            color: var(--text-light);
-        }
-        
-        .map-controls {
-            background: white;
-            padding: 15px;
-            border-radius: var(--element-radius);
-            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-            display: flex;
-            gap: 10px;
-        }
-        
-        .map-btn {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            background: var(--primary);
-            color: white;
-            border: none;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            transition: var(--transition);
-        }
-        
-        .map-btn:hover {
-            background: var(--primary-dark);
-            transform: scale(1.1);
-        }
-        
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -715,7 +760,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         .stat-card {
             background: white;
             border-radius: var(--card-radius);
-            padding: 20px;
+            padding: 10px;
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
             display: flex;
             align-items: center;
@@ -752,6 +797,148 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             margin: 0;
         }
         
+        /* History Styles */
+        .history-filters {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        
+        .filter-btn {
+            padding: 10px 20px;
+            border: 2px solid var(--primary);
+            border-radius: var(--element-radius);
+            background: white;
+            color: var(--primary);
+            font-weight: 500;
+            cursor: pointer;
+            transition: var(--transition);
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+        }
+        
+        .filter-btn:hover, .filter-btn.active {
+            background: var(--primary);
+            color: white;
+        }
+        
+        .filter-btn.active {
+            box-shadow: 0 2px 8px rgba(66, 133, 244, 0.3);
+        }
+        
+        .history-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px;
+            border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+            background: white;
+            border-radius: var(--card-radius);
+            margin-bottom: 15px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+            transition: var(--transition);
+        }
+        
+        .history-item:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        .history-item:last-child {
+            margin-bottom: 0;
+        }
+        
+        .scheduled-ride {
+            border-left: 4px solid var(--secondary);
+            background: #fff9e6;
+        }
+        
+        .upcoming-scheduled {
+            border-left: 4px solid #28a745;
+            background: #f8fff9;
+        }
+        
+        .ride-details h5 {
+            font-weight: 600;
+            margin-bottom: 5px;
+            color: var(--dark);
+        }
+        
+        .ride-details p {
+            color: var(--text-light);
+            margin: 0;
+            font-size: 0.9rem;
+        }
+        
+        .ride-price {
+            font-weight: 700;
+            color: var(--primary);
+            font-size: 1.1rem;
+        }
+        
+        .ride-rating {
+            color: var(--secondary);
+            font-size: 0.9rem;
+        }
+        
+        .ride-status {
+            padding: 4px 8px;
+            border-radius: 12px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            margin-bottom: 5px;
+            display: inline-block;
+        }
+        
+        .status-pending {
+            background-color: #fff3cd;
+            color: #856404;
+        }
+        
+        .status-accepted {
+            background-color: #d1ecf1;
+            color: #0c5460;
+        }
+        
+        .status-in-progress {
+            background-color: #d1ecf1;
+            color: #0c5460;
+        }
+        
+        .status-completed {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        
+        .status-cancelled {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+        
+        .scheduled-badge {
+            background-color: var(--secondary);
+            color: white;
+            padding: 4px 8px;
+            border-radius: 12px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            margin-left: 8px;
+        }
+        
+        .scheduled-time {
+            color: var(--secondary);
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+        
+        .upcoming-time {
+            color: #28a745;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+        
         .card {
             border: none;
             border-radius: var(--card-radius);
@@ -778,79 +965,20 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding: 20px;
         }
         
-        /* Active Ride Card */
-        .active-ride-card {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            border-radius: var(--card-radius);
-            padding: 25px;
-            margin-bottom: 25px;
-            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
-        }
-        
-        .active-ride-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-        }
-        
-        .status-badge {
-            padding: 6px 12px;
-            border-radius: 20px;
-            font-size: 0.8rem;
-            font-weight: 600;
-        }
-        
-        .status-in-progress {
-            background: rgba(255, 255, 255, 0.2);
-        }
-        
-        .ride-info-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 15px;
-            margin-bottom: 20px;
-        }
-        
-        .ride-info-item {
-            background: rgba(255, 255, 255, 0.1);
-            padding: 15px;
-            border-radius: var(--element-radius);
-        }
-        
-        .ride-info-item label {
-            font-size: 0.8rem;
-            opacity: 0.8;
-            margin-bottom: 5px;
-            display: block;
-        }
-        
-        .ride-info-item .value {
-            font-weight: 600;
-            font-size: 1.1rem;
-        }
-        
-        .action-buttons {
-            display: flex;
-            gap: 10px;
-            margin-top: 20px;
-        }
-        
+        /* Action Buttons - REMOVED FROM HISTORY */
         .btn-primary {
             background-color: var(--primary);
             border-color: var(--primary);
-            padding: 12px 25px;
+            padding: 8px 16px;
             border-radius: var(--element-radius);
             font-weight: 500;
-            color: white;
-            border: none;
-            cursor: pointer;
             transition: var(--transition);
+            font-size: 0.9rem;
         }
         
         .btn-primary:hover {
             background-color: var(--primary-dark);
+            border-color: var(--primary-dark);
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(66, 133, 244, 0.3);
         }
@@ -858,32 +986,38 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         .btn-success {
             background-color: var(--secondary);
             border-color: var(--secondary);
-            padding: 12px 25px;
+            padding: 8px 16px;
             border-radius: var(--element-radius);
             font-weight: 500;
-            color: white;
-            border: none;
-            cursor: pointer;
             transition: var(--transition);
+            font-size: 0.9rem;
         }
         
         .btn-success:hover {
             background-color: #e68a00;
+            border-color: #e68a00;
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(255, 159, 67, 0.3);
         }
         
-        .alert {
+        .btn-danger {
+            padding: 8px 16px;
             border-radius: var(--element-radius);
-            border: none;
-            padding: 15px 20px;
-            margin-bottom: 20px;
+            font-weight: 500;
+            transition: var(--transition);
+            font-size: 0.9rem;
         }
         
-        .alert-info {
-            background-color: rgba(66, 133, 244, 0.1);
-            border-color: rgba(66, 133, 244, 0.2);
-            color: var(--primary-dark);
+        .btn-danger:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(220, 53, 69, 0.3);
+        }
+        
+        .action-buttons {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+            flex-wrap: wrap;
         }
         
         /* Modal Styles */
@@ -931,29 +1065,16 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background-color: var(--primary-dark);
         }
         
-        /* Status indicators */
-        .status-indicator {
-            display: inline-block;
-            width: 10px;
-            height: 10px;
-            border-radius: 50%;
-            margin-right: 5px;
+        .no-rides {
+            text-align: center;
+            padding: 40px 20px;
+            color: var(--text-light);
         }
         
-        .status-online {
-            background-color: #28a745;
-        }
-        
-        .status-offline {
-            background-color: #dc3545;
-        }
-        
-        .driver-status {
-            display: flex;
-            align-items: center;
-            margin-top: 5px;
-            font-size: 0.9rem;
-            color: white;
+        .no-rides i {
+            font-size: 3rem;
+            margin-bottom: 15px;
+            opacity: 0.5;
         }
         
         /* Responsive */
@@ -1001,18 +1122,27 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 right: 20px;
             }
             
-            .map-overlay {
+            .history-filters {
                 flex-direction: column;
-                gap: 10px;
-                align-items: stretch;
             }
             
-            .map-search {
-                max-width: 100%;
+            .filter-btn {
+                width: 100%;
             }
             
-            .map-controls {
+            .history-item {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            
+            .ride-actions {
+                margin-top: 10px;
                 align-self: flex-end;
+            }
+            
+            .action-buttons {
+                justify-content: flex-start;
+                width: 100%;
             }
         }
         
@@ -1044,18 +1174,6 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             .stats-grid {
                 grid-template-columns: 1fr;
             }
-            
-            .ride-info-grid {
-                grid-template-columns: 1fr;
-            }
-            
-            .action-buttons {
-                flex-direction: column;
-            }
-            
-            .map-container {
-                height: 400px;
-            }
         }
         
         @media (min-width: 993px) {
@@ -1063,71 +1181,10 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 display: none;
             }
         }
-        
-        /* Leaflet custom styles */
-        .leaflet-control-zoom {
-            border: none !important;
-            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1) !important;
-            border-radius: var(--element-radius) !important;
-        }
-        
-        .leaflet-control-zoom a {
-            border: none !important;
-            border-radius: var(--element-radius) !important;
-            background: white !important;
-            color: var(--primary) !important;
-        }
-        
-        .leaflet-control-zoom a:hover {
-            background: var(--primary) !important;
-            color: white !important;
-        }
-        
-        .driver-marker {
-            background: var(--primary);
-            border-radius: 50%;
-            width: 30px;
-            height: 30px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-size: 0.8rem;
-            box-shadow: 0 2px 8px rgba(66, 133, 244, 0.5);
-            border: 2px solid white;
-        }
-        
-        .pickup-marker {
-            background: #28a745;
-            border-radius: 50%;
-            width: 30px;
-            height: 30px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-size: 0.8rem;
-            box-shadow: 0 2px 8px rgba(40, 167, 69, 0.5);
-            border: 2px solid white;
-        }
-        
-        .dropoff-marker {
-            background: #dc3545;
-            border-radius: 50%;
-            width: 30px;
-            height: 30px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-size: 0.8rem;
-            box-shadow: 0 2px 8px rgba(220, 53, 69, 0.5);
-            border: 2px solid white;
-        }
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation -->
+    <!-- Sidebar Navigation - Updated to match profile.php exactly -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -1146,7 +1203,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             </div>
             <h4><?php echo htmlspecialchars($driver['full_name']); ?></h4>
             <p>"Safe driving is no accident"</p>
-            <!-- Driver Status Indicator - Only status indicator, no toggle -->
+            <!-- Driver Status Indicator - Updated to match profile.php exactly -->
             <div class="driver-status">
                 <span class="status-indicator <?php echo $online_status ? 'status-online' : 'status-offline'; ?>"></span>
                 <?php echo $online_status ? 'Online' : 'Offline'; ?>
@@ -1156,27 +1213,27 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="driverdashboard.php" class="nav-link">
+                    <a href="dashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link active">
+                    <a href="map.php" class="nav-link">
                         <i class="fas fa-map-marker-alt"></i> Live Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link active">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="driver_report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Passenger
                     </a>
                 </div>
@@ -1185,12 +1242,12 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="../logout.php" class="nav-link" data-bs-toggle="modal" data-bs-target="#logoutModal">
+                <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#logoutModal">
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
@@ -1297,16 +1354,16 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 </div>
                 
                 <div class="notification-footer">
-                    <a href="driver_report.php" class="view-all-btn">View Driver Reports</a>
+                    <a href="report.php" class="view-all-btn">View Driver Reports</a>
                 </div>
             </div>
             
             <!-- Enhanced Page Header -->
             <div class="page-header">
-                <h1>Live Map</h1>
-                <p>Track your location and navigate to passengers</p>
+                <h1>Ride History</h1>
+                <p>Review your past trips and manage current requests</p>
                 <div class="welcome-badge">
-                    <i class="fas fa-map-marked-alt"></i> Currently in Jasaan
+                    <i class="fas fa-receipt"></i> <?php echo count($all_rides); ?> Total Rides
                 </div>
             </div>
             
@@ -1321,15 +1378,6 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             <?php if (!empty($error)): ?>
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <?php echo $error; ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                </div>
-            <?php endif; ?>
-            
-            <!-- Show offline warning message -->
-            <?php if (!$online_status): ?>
-                <div class="alert alert-warning alert-dismissible fade show" role="alert">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    <strong>You are currently offline.</strong> You need to be online to receive ride requests from passengers. Go to the Dashboard to change your status.
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
@@ -1355,147 +1403,179 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon">
-                        <i class="fas fa-clock"></i>
+                        <i class="fas fa-star"></i>
                     </div>
                     <div class="stat-info">
-                        <h3>24</h3>
-                        <p>Online Hours</p>
+                        <h3><?php echo number_format($avg_rating, 1); ?></h3>
+                        <p>Average Rating</p>
+                        <small><?php echo $total_ratings; ?> ratings</small>
                     </div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon">
-                        <i class="fas fa-star"></i>
+                        <i class="fas fa-percentage"></i>
                     </div>
                     <div class="stat-info">
-                        <h3><?php echo $driver['rating'] ?? '5.00'; ?></h3>
-                        <p>Average Rating</p>
+                        <h3><?php echo number_format($rating_percentage, 0); ?>%</h3>
+                        <p>Rating Rate</p>
+                        <small><?php echo $total_ratings; ?>/<?php echo $total_completed_rides; ?> rated</small>
                     </div>
                 </div>
             </div>
             
-            <!-- Active Ride Information -->
-            <?php if ($active_ride): ?>
-            <div class="active-ride-card">
-                <div class="active-ride-header">
-                    <h3>Active Ride</h3>
-                    <span class="status-badge status-in-progress">
-                        <?php echo $active_ride['booking_status'] == 'accepted' ? 'Accepted' : 'In Progress'; ?>
-                    </span>
-                </div>
-                
-                <div class="ride-info-grid">
-                    <div class="ride-info-item">
-                        <label>Passenger</label>
-                        <div class="value"><?php echo htmlspecialchars($active_ride['fname'] . ' ' . $active_ride['lname']); ?></div>
-                    </div>
-                    <div class="ride-info-item">
-                        <label>Phone</label>
-                        <div class="value"><?php echo htmlspecialchars($active_ride['phone'] ?? 'N/A'); ?></div>
-                    </div>
-                    <div class="ride-info-item">
-                        <label>Pickup Location</label>
-                        <div class="value"><?php echo htmlspecialchars($active_ride['pickup_location']); ?></div>
-                    </div>
-                    <div class="ride-info-item">
-                        <label>Dropoff Location</label>
-                        <div class="value"><?php echo htmlspecialchars($active_ride['dropoff_location']); ?></div>
-                    </div>
-                    <div class="ride-info-item">
-                        <label>Fare</label>
-                        <div class="value">₱<?php echo $active_ride['fare_amount']; ?></div>
-                    </div>
-                </div>
-                
-                <div class="action-buttons">
-                    <?php if ($active_ride['booking_status'] == 'accepted'): ?>
-                        <form method="POST" action="driverdashboard.php" style="display:inline;">
-                            <input type="hidden" name="booking_id" value="<?php echo $active_ride['booking_id']; ?>">
-                            <button type="submit" name="start_ride" class="btn btn-success">
-                                <i class="fas fa-play me-2"></i>Start Ride
-                            </button>
-                        </form>
-                    <?php elseif ($active_ride['booking_status'] == 'in_progress'): ?>
-                        <form method="POST" action="driverdashboard.php" style="display:inline;">
-                            <input type="hidden" name="booking_id" value="<?php echo $active_ride['booking_id']; ?>">
-                            <button type="submit" name="complete_ride" class="btn btn-success">
-                                <i class="fas fa-flag-checkered me-2"></i>Complete Ride
-                            </button>
-                        </form>
-                    <?php endif; ?>
-                    
-                    <form method="POST" action="driverdashboard.php" style="display:inline;">
-                        <input type="hidden" name="booking_id" value="<?php echo $active_ride['booking_id']; ?>">
-                        <button type="submit" name="reject_ride" class="btn btn-danger" onclick="return confirm('Are you sure you want to reject this ride?')">
-                            <i class="fas fa-times me-2"></i>Cancel Ride
-                        </button>
-                    </form>
-                </div>
+            <!-- Filter Buttons -->
+            <div class="history-filters">
+                <a href="history.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
+                    <i class="fas fa-list me-2"></i>All Rides
+                </a>
+                <a href="history.php?filter=active" class="filter-btn <?php echo $filter === 'active' ? 'active' : ''; ?>">
+                    <i class="fas fa-clock me-2"></i>Active
+                </a>
+                <a href="history.php?filter=scheduled" class="filter-btn <?php echo $filter === 'scheduled' ? 'active' : ''; ?>">
+                    <i class="fas fa-calendar-alt me-2"></i>Scheduled
+                </a>
+                <a href="history.php?filter=completed" class="filter-btn <?php echo $filter === 'completed' ? 'active' : ''; ?>">
+                    <i class="fas fa-check-circle me-2"></i>Completed
+                </a>
+                <a href="history.php?filter=cancelled" class="filter-btn <?php echo $filter === 'cancelled' ? 'active' : ''; ?>">
+                    <i class="fas fa-times-circle me-2"></i>Cancelled
+                </a>
             </div>
-            <?php else: ?>
-            <div class="alert alert-info">
-                <i class="fas fa-info-circle me-2"></i>
-                You currently have no active rides. When you accept a ride, it will appear here with navigation instructions.
-            </div>
-            <?php endif; ?>
+
+            <!-- Ride List based on filter -->
+            <?php 
+            $rides_to_show = [];
+            $card_title = '';
             
-            <!-- Map Container -->
-            <div class="map-container">
-                <div id="map"></div>
-                <div class="map-overlay">
-                    <div class="map-search">
-                        <input type="text" placeholder="Search for locations..." id="mapSearch">
-                    </div>
-                    <div class="map-controls">
-                        <button class="map-btn" id="locateMe" title="Locate Me">
-                            <i class="fas fa-location-arrow"></i>
-                        </button>
-                        <button class="map-btn" id="zoomIn" title="Zoom In">
-                            <i class="fas fa-plus"></i>
-                        </button>
-                        <button class="map-btn" id="zoomOut" title="Zoom Out">
-                            <i class="fas fa-minus"></i>
-                        </button>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Instructions Card -->
+            switch ($filter) {
+                case 'active':
+                    $rides_to_show = $pending_rides;
+                    $card_title = 'Active Ride Requests';
+                    break;
+                case 'scheduled':
+                    $rides_to_show = $scheduled_rides;
+                    $card_title = 'Scheduled Rides';
+                    break;
+                case 'completed':
+                    $rides_to_show = $completed_rides;
+                    $card_title = 'Completed Rides';
+                    break;
+                case 'cancelled':
+                    $rides_to_show = $cancelled_rides;
+                    $card_title = 'Cancelled Rides';
+                    break;
+                default:
+                    $rides_to_show = $all_rides;
+                    $card_title = 'All Rides';
+                    break;
+            }
+            ?>
+
             <div class="card">
                 <div class="card-header">
-                    <i class="fas fa-info-circle me-2"></i>Map Instructions
+                    <?php echo $card_title; ?>
+                    <span class="badge bg-primary ms-2"><?php echo count($rides_to_show); ?></span>
                 </div>
                 <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="d-flex align-items-center mb-3">
-                                <div class="driver-marker me-3"></div>
+                    <?php if (count($rides_to_show) > 0): ?>
+                        <?php foreach ($rides_to_show as $ride): ?>
+                            <?php 
+                            $is_scheduled = $ride['is_scheduled'] == 1;
+                            $is_upcoming = $is_scheduled && isUpcomingScheduled($ride['scheduled_time']);
+                            $item_class = $is_scheduled ? 'scheduled-ride' : '';
+                            $item_class .= $is_upcoming ? ' upcoming-scheduled' : '';
+                            ?>
+                            <div class="history-item <?php echo $item_class; ?>">
+                                <div class="ride-details">
+                                    <h5>
+                                        <?php echo htmlspecialchars($ride['pickup_location']); ?> to <?php echo htmlspecialchars($ride['dropoff_location']); ?>
+                                        <?php if ($is_scheduled): ?>
+                                            <span class="scheduled-badge">
+                                                <i class="fas fa-clock me-1"></i>Scheduled
+                                            </span>
+                                        <?php endif; ?>
+                                    </h5>
+                                    <div class="ride-status <?php echo getStatusBadgeClass($ride['booking_status']); ?>">
+                                        <?php echo getStatusText($ride['booking_status']); ?>
+                                    </div>
+                                    <p>
+                                        <i class="fas fa-clock me-2"></i>
+                                        <?php if ($is_scheduled && !empty($ride['scheduled_time'])): ?>
+                                            <span class="<?php echo $is_upcoming ? 'upcoming-time' : 'scheduled-time'; ?>">
+                                                <i class="fas fa-calendar me-1"></i><?php echo formatScheduledTime($ride['scheduled_time']); ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <?php echo date('M j, Y g:i A', strtotime($ride['booking_time'])); ?>
+                                        <?php endif; ?>
+                                    </p>
+                                    <p>
+                                        <small>Passenger: <?php echo htmlspecialchars($ride['fname'] . ' ' . $ride['lname']); ?></small>
+                                        <?php if (!empty($ride['phone'])): ?>
+                                            <br><small>Phone: <?php echo htmlspecialchars($ride['phone']); ?></small>
+                                        <?php endif; ?>
+                                    </p>
+                                    
+                                    <!-- Show cancellation reason for cancelled rides -->
+                                    <?php if ($ride['booking_status'] === 'cancelled' && !empty($ride['cancellation_reason'])): ?>
+                                        <p>
+                                            <small>Cancellation Reason: 
+                                                <span class="text-danger">
+                                                    <?php echo htmlspecialchars($ride['cancellation_reason']); ?>
+                                                </span>
+                                            </small>
+                                        </p>
+                                    <?php endif; ?>
+                                    
+                                    <!-- Show passenger rating for completed rides -->
+                                    <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
+                                        <p>
+                                            <small>Passenger Rating: 
+                                                <?php
+                                                $rating = $ride['rating'];
+                                                $fullStars = floor($rating);
+                                                $hasHalfStar = ($rating - $fullStars) >= 0.5;
+                                                
+                                                for ($i = 1; $i <= 5; $i++): 
+                                                    if ($i <= $fullStars): ?>
+                                                        <i class="fas fa-star text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php elseif ($i == $fullStars + 1 && $hasHalfStar): ?>
+                                                        <i class="fas fa-star-half-alt text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php else: ?>
+                                                        <i class="far fa-star text-warning" style="font-size: 0.8rem;"></i>
+                                                    <?php endif;
+                                                endfor; ?>
+                                                <span class="ms-1">(<?php echo number_format($rating, 1); ?>)</span>
+                                            </small>
+                                        </p>
+                                        <?php if (!empty($ride['feedback'])): ?>
+                                            <p><small>Feedback: "<?php echo htmlspecialchars($ride['feedback']); ?>"</small></p>
+                                        <?php endif; ?>
+                                    <?php elseif ($ride['booking_status'] === 'completed'): ?>
+                                        <p><small>Passenger Rating: <span class="text-muted">Not rated yet</span></small></p>
+                                    <?php endif; ?>
+                                </div>
                                 <div>
-                                    <h6 class="mb-0">Your Location</h6>
-                                    <small class="text-muted">Blue marker shows your current position</small>
+                                    <div class="ride-price">₱<?php echo $ride['fare_amount']; ?></div>
+                                    <?php if ($ride['booking_status'] === 'completed' && !empty($ride['rating'])): ?>
+                                        <div class="ride-rating">
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <i class="fas fa-star text-warning"></i>
+                                            <span class="ms-1">(<?php echo number_format($ride['rating'], 1); ?>)</span>
+                                        </div>
+                                    <?php endif; ?>
                                 </div>
                             </div>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <div class="no-rides">
+                            <i class="fas fa-history text-muted"></i>
+                            <h4 class="mt-3">No rides found</h4>
+                            <p>There are no <?php echo $filter; ?> rides in your history.</p>
                         </div>
-                        <div class="col-md-4">
-                            <div class="d-flex align-items-center mb-3">
-                                <div class="pickup-marker me-3"></div>
-                                <div>
-                                    <h6 class="mb-0">Pickup Point</h6>
-                                    <small class="text-muted">Green marker shows passenger pickup location</small>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="d-flex align-items-center mb-3">
-                                <div class="dropoff-marker me-3"></div>
-                                <div>
-                                    <h6 class="mb-0">Destination</h6>
-                                    <small class="text-muted">Red marker shows passenger destination</small>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <hr>
-                    <p class="mb-0"><i class="fas fa-lightbulb text-warning me-2"></i>Use the search bar to find locations, or click the location button to center the map on your current position.</p>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -1519,27 +1599,13 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             </div>
         </div>
 
-        <!-- Leaflet JS -->
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <!-- jQuery -->
         <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-        <!-- Bootstrap Bundle -->
         <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.bundle.min.js"></script>
-        
         <script>
             $(document).ready(function() {
                 // Toggle sidebar on mobile
                 $('#sidebarToggle').on('click', function() {
                     $('.sidebar, .main-content').toggleClass('active');
-                });
-                
-                // Close sidebar when clicking outside on mobile
-                $(document).on('click', function(event) {
-                    if ($(window).width() < 993) {
-                        if (!$(event.target).closest('.sidebar, #sidebarToggle').length) {
-                            $('.sidebar, .main-content').removeClass('active');
-                        }
-                    }
                 });
                 
                 // Notification Panel Toggle
@@ -1563,208 +1629,34 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     e.stopPropagation();
                 });
 
-                // Initialize map
-                let map = L.map('map').setView([8.6532, 124.7614], 15); // Jasaan coordinates
-                
-                // Add OpenStreetMap tiles
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    attribution: '© OpenStreetMap contributors',
-                    maxZoom: 19
-                }).addTo(map);
-                
-                // Default location marker (Driver's position)
-                let driverMarker = L.marker([8.6532, 124.7614], {
-                    icon: L.divIcon({
-                        className: 'driver-marker',
-                        html: '<i class="fas fa-motorcycle"></i>',
-                        iconSize: [30, 30]
-                    })
-                }).addTo(map);
-                
-                // Add popup to driver marker
-                driverMarker.bindPopup('<b>Your Location</b><br>You are here').openPopup();
-                
-                // If there's an active ride, add pickup and dropoff markers
-                <?php if ($active_ride): ?>
-                    // Add pickup marker (slightly offset from driver for visibility)
-                    let pickupLat = 8.6542;
-                    let pickupLng = 124.7624;
-                    
-                    let pickupMarker = L.marker([pickupLat, pickupLng], {
-                        icon: L.divIcon({
-                            className: 'pickup-marker',
-                            html: '<i class="fas fa-user"></i>',
-                            iconSize: [30, 30]
-                        })
-                    }).addTo(map);
-                    
-                    pickupMarker.bindPopup('<b>Pickup Location</b><br><?php echo addslashes($active_ride["pickup_location"]); ?>');
-                    
-                    // Add dropoff marker (further away)
-                    let dropoffLat = 8.6562;
-                    let dropoffLng = 124.7664;
-                    
-                    let dropoffMarker = L.marker([dropoffLat, dropoffLng], {
-                        icon: L.divIcon({
-                            className: 'dropoff-marker',
-                            html: '<i class="fas fa-flag"></i>',
-                            iconSize: [30, 30]
-                        })
-                    }).addTo(map);
-                    
-                    dropoffMarker.bindPopup('<b>Destination</b><br><?php echo addslashes($active_ride["dropoff_location"]); ?>');
-                    
-                    // Add routing line from driver to pickup to dropoff
-                    let routeCoordinates = [
-                        [8.6532, 124.7614], // Driver
-                        [pickupLat, pickupLng], // Pickup
-                        [dropoffLat, dropoffLng] // Dropoff
-                    ];
-                    
-                    let routeLine = L.polyline(routeCoordinates, {
-                        color: '#4285f4',
-                        weight: 4,
-                        opacity: 0.7,
-                        dashArray: '10, 10'
-                    }).addTo(map);
-                    
-                    // Fit map to show all markers
-                    let group = L.featureGroup([driverMarker, pickupMarker, dropoffMarker]);
-                    map.fitBounds(group.getBounds().pad(0.2));
-                <?php endif; ?>
-                
-                // Map controls
-                $('#locateMe').on('click', function() {
-                    if (navigator.geolocation) {
-                        navigator.geolocation.getCurrentPosition(function(position) {
-                            const lat = position.coords.latitude;
-                            const lng = position.coords.longitude;
-                            
-                            // Update driver marker position
-                            map.setView([lat, lng], 16);
-                            driverMarker.setLatLng([lat, lng]);
-                            
-                            // Create notification for location update
-                            const locationNotification = `Your location has been updated: ${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-                            
-                            // Send notification to server
-                            $.ajax({
-                                url: 'driverdashboard.php',
-                                method: 'POST',
-                                data: {
-                                    create_notification: true,
-                                    title: 'Location Updated',
-                                    message: locationNotification,
-                                    type: 'info'
-                                }
-                            });
-                            
-                            // Update popup
-                            driverMarker.bindPopup('<b>Your Location</b><br>Lat: ' + lat.toFixed(6) + '<br>Lng: ' + lng.toFixed(6)).openPopup();
-                        }, function(error) {
-                            alert('Unable to get your location. Please enable location services.');
-                        });
-                    } else {
-                        alert('Geolocation is not supported by your browser.');
-                    }
+                // Add hover effect to history items
+                $('.history-item').hover(function() {
+                    $(this).css('transform', 'translateY(-3px)');
+                    $(this).css('box-shadow', '0 5px 15px rgba(0, 0, 0, 0.1)');
+                }, function() {
+                    $(this).css('transform', 'translateY(0)');
+                    $(this).css('box-shadow', '0 2px 8px rgba(0, 0, 0, 0.05)');
                 });
                 
-                $('#zoomIn').on('click', function() {
-                    map.zoomIn();
-                });
-                
-                $('#zoomOut').on('click', function() {
-                    map.zoomOut();
-                });
-                
-                // Search functionality (basic implementation)
-                $('#mapSearch').on('keypress', function(e) {
-                    if (e.which === 13) {
-                        const searchTerm = $(this).val();
-                        if (searchTerm.trim() !== '') {
-                            // In a real application, you would use a geocoding service here
-                            // For demo, we'll just show an alert
-                            alert('Searching for: ' + searchTerm + '\n\nNote: This is a demo. In a real application, this would search for locations and add markers.');
+                // Close sidebar when clicking outside on mobile
+                $(document).on('click', function(event) {
+                    if ($(window).width() < 993) {
+                        if (!$(event.target).closest('.sidebar, #sidebarToggle').length) {
+                            $('.sidebar, .main-content').removeClass('active');
                         }
                     }
                 });
                 
-                // Auto-refresh active ride status every 30 seconds
-                function checkActiveRide() {
-                    $.ajax({
-                        url: 'check_active_ride.php',
-                        method: 'GET',
-                        success: function(response) {
-                            try {
-                                const data = JSON.parse(response);
-                                if (data.hasActiveRide) {
-                                    console.log('Active ride check complete');
-                                    // Create notification if there's a new active ride
-                                    if (data.hasNewRide) {
-                                        $.ajax({
-                                            url: 'driverdashboard.php',
-                                            method: 'POST',
-                                            data: {
-                                                create_notification: true,
-                                                title: 'New Ride Available',
-                                                message: 'A new ride request is available on your dashboard.',
-                                                type: 'success'
-                                            }
-                                        });
-                                    }
-                                }
-                            } catch (e) {
-                                console.log('No active ride or error parsing response');
-                            }
-                        }
-                    });
+                // Auto-refresh for active rides
+                function autoRefreshActiveRides() {
+                    if (window.location.href.includes('filter=active') || window.location.href.includes('filter=scheduled')) {
+                        console.log('Auto-refreshing active/scheduled rides...');
+                        location.reload();
+                    }
                 }
                 
-                // Check every 30 seconds
-                setInterval(checkActiveRide, 30000);
-                
-                // Simulate driver movement for demo purposes
-                function simulateDriverMovement() {
-                    // Only simulate if there's an active ride
-                    <?php if ($active_ride): ?>
-                        const currentLatLng = driverMarker.getLatLng();
-                        const pickupLat = 8.6542;
-                        const pickupLng = 124.7624;
-                        
-                        // Move slightly towards pickup if not too close
-                        const latDiff = pickupLat - currentLatLng.lat;
-                        const lngDiff = pickupLng - currentLatLng.lng;
-                        
-                        const distance = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff);
-                        
-                        if (distance > 0.001) { // If more than ~100m away
-                            const newLat = currentLatLng.lat + (latDiff * 0.0001);
-                            const newLng = currentLatLng.lng + (lngDiff * 0.0001);
-                            
-                            driverMarker.setLatLng([newLat, newLng]);
-                            
-                            // Update popup
-                            driverMarker.bindPopup('<b>Your Location</b><br>Moving towards pickup...');
-                            
-                            // Create notification when arriving at pickup
-                            if (distance < 0.002) { // When within ~200m
-                                $.ajax({
-                                    url: 'driverdashboard.php',
-                                    method: 'POST',
-                                    data: {
-                                        create_notification: true,
-                                        title: 'Approaching Pickup',
-                                        message: 'You are approaching the pickup location.',
-                                        type: 'info'
-                                    }
-                                });
-                            }
-                        }
-                    <?php endif; ?>
-                }
-                
-                // Simulate movement every 5 seconds for demo
-                setInterval(simulateDriverMovement, 5000);
+                // Auto-refresh every 30 seconds for active/scheduled rides
+                setInterval(autoRefreshActiveRides, 30000);
             });
         </script>
     </body>

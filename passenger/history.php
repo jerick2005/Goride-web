@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -77,7 +77,7 @@ try {
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: History.php?filter=$filter");
+            header("Location: history.php?filter=$filter");
             exit();
         }
         
@@ -87,7 +87,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: History.php?filter=$filter");
+            header("Location: history.php?filter=$filter");
             exit();
         }
         
@@ -95,7 +95,7 @@ try {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: History.php?filter=$filter");
+            header("Location: history.php?filter=$filter");
             exit();
         }
     }
@@ -112,7 +112,7 @@ try {
         if ($stmt->execute()) {
             $success = "Ride cancelled successfully!";
             // Refresh the page to show updated status
-            header("Location: History.php?filter=$filter");
+            header("Location: history.php?filter=$filter");
             exit();
         } else {
             $error = "Failed to cancel ride. Please try again.";
@@ -167,7 +167,7 @@ try {
                 }
                 
                 $success = "Thank you for your rating!";
-                header("Location: History.php?filter=$filter");
+                header("Location: history.php?filter=$filter");
                 exit();
             } else {
                 $error = "Failed to submit rating. Please try again.";
@@ -746,7 +746,7 @@ try {
             min-height: 100vh;
         }
         
-        /* Notification Button Styles (Added from Report.php) */
+        /* Notification Button Styles (Added from report.php) */
         .notification-btn {
             position: absolute;
             top: 30px;
@@ -786,7 +786,7 @@ try {
             font-weight: bold;
         }
         
-        /* Notification Panel Styles (Added from Report.php) */
+        /* Notification Panel Styles (Added from report.php) */
         .notification-panel {
             position: absolute;
             top: 90px;
@@ -1590,27 +1590,27 @@ try {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="../1homepage/homepage.php" class="nav-link ">
+                    <a href="../passenger/dashboard.php" class="nav-link ">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link ">
+                    <a href="map.php" class="nav-link ">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link active">
+                    <a href="history.php" class="nav-link active">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
@@ -1619,12 +1619,12 @@ try {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="Aboutus.php" class="nav-link">
+                <a href="about.php" class="nav-link">
                     <i class="fas fa-info-circle"></i> About Us
                 </a>
             </div>
@@ -1646,7 +1646,7 @@ try {
             <i class="fas fa-bars"></i>
         </button>
         
-        <!-- Notification Button (Added from Report.php) -->
+        <!-- Notification Button (Added from report.php) -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
             <?php if ($unread_notifications_count > 0): ?>
@@ -1654,7 +1654,7 @@ try {
             <?php endif; ?>
         </div>
         
-        <!-- Notification Panel (Added from Report.php) -->
+        <!-- Notification Panel (Added from report.php) -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
                 <h3>Notifications</h3>
@@ -1805,19 +1805,19 @@ try {
         
         <!-- Filter Buttons -->
         <div class="history-filters">
-            <a href="History.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
+            <a href="history.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
                 <i class="fas fa-list me-2"></i>All Rides
             </a>
-            <a href="History.php?filter=active" class="filter-btn <?php echo $filter === 'active' ? 'active' : ''; ?>">
+            <a href="history.php?filter=active" class="filter-btn <?php echo $filter === 'active' ? 'active' : ''; ?>">
                 <i class="fas fa-clock me-2"></i>Active
             </a>
-            <a href="History.php?filter=scheduled" class="filter-btn <?php echo $filter === 'scheduled' ? 'active' : ''; ?>">
+            <a href="history.php?filter=scheduled" class="filter-btn <?php echo $filter === 'scheduled' ? 'active' : ''; ?>">
                 <i class="fas fa-calendar-alt me-2"></i>Scheduled
             </a>
-            <a href="History.php?filter=completed" class="filter-btn <?php echo $filter === 'completed' ? 'active' : ''; ?>">
+            <a href="history.php?filter=completed" class="filter-btn <?php echo $filter === 'completed' ? 'active' : ''; ?>">
                 <i class="fas fa-check-circle me-2"></i>Completed
             </a>
-            <a href="History.php?filter=cancelled" class="filter-btn <?php echo $filter === 'cancelled' ? 'active' : ''; ?>">
+            <a href="history.php?filter=cancelled" class="filter-btn <?php echo $filter === 'cancelled' ? 'active' : ''; ?>">
                 <i class="fas fa-times-circle me-2"></i>Cancelled
             </a>
         </div>
@@ -1989,7 +1989,7 @@ try {
                         <h4 class="mt-3">No rides found</h4>
                         <p>There are no <?php echo $filter; ?> rides in your history.</p>
                         <?php if ($filter === 'all'): ?>
-                            <a href="../1homepage/homepage.php" class="btn btn-primary mt-3">
+                            <a href="../passenger/dashboard.php" class="btn btn-primary mt-3">
                                 <i class="fas fa-car-side me-2"></i> Request Your First Ride
                             </a>
                         <?php endif; ?>
@@ -2216,7 +2216,7 @@ try {
             $('#ratingModal').modal('show');
         }
         
-        // Notification Panel Toggle (Added from Report.php)
+        // Notification Panel Toggle (Added from report.php)
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
 

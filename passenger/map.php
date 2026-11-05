@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -822,7 +822,7 @@ function estimateETA($distance, $traffic = 'normal') {
             margin-right: 6px;
         }
         
-        /* UPDATED: Active Ride Section - Blue color like driver Map.php */
+        /* UPDATED: Active Ride Section - Blue color like driver map.php */
         .active-ride-section {
             margin-bottom: 20px;
         }
@@ -1597,27 +1597,27 @@ function estimateETA($distance, $traffic = 'normal') {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="homepage.php" class="nav-link">
+                    <a href="dashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link active">
+                    <a href="map.php" class="nav-link active">
                         <i class="fas fa-map-marked-alt"></i> Find Rides
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
@@ -1626,12 +1626,12 @@ function estimateETA($distance, $traffic = 'normal') {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="Aboutus.php" class="nav-link">
+                <a href="about.php" class="nav-link">
                     <i class="fas fa-info-circle"></i> About Us
                 </a>
             </div>

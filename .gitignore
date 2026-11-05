@@ -8,8 +8,8 @@ Desktop.ini
 .vscode/
 
 # Runtime uploads (user-generated content)
-/1homepage/uploads/
-/DriverDash/uploads/
+/passenger/uploads/
+/driver/uploads/
 /uploads/
 
 # Logs and temporary files

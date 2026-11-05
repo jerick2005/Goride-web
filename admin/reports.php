@@ -98,7 +98,7 @@ function createPassengerNotification($pdo, $passenger_id, $title, $message, $typ
 
 // Check if admin is logged in
 if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -120,7 +120,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['mark_all_read'])) {
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0");
         $stmt->execute();
-        header("Location: admin_reports.php");
+        header("Location: reports.php");
         exit();
     }
     
@@ -128,14 +128,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
         $stmt->execute([$notification_id]);
-        header("Location: admin_reports.php");
+        header("Location: reports.php");
         exit();
     }
     
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
-        header("Location: admin_reports.php");
+        header("Location: reports.php");
         exit();
     }
     
@@ -1466,27 +1466,27 @@ function getStatusBadgeClass($status) {
         <!-- Sidebar -->
         <div class="sidebar">
             <div class="sidebar-header">
-                <img src="../IMG/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
+                <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
             
             <div class="sidebar-menu">
-                <a href="1admindashboard.php" class="menu-item">
+                <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
                 </a>
-                <a href="2adminusers.php" class="menu-item">
+                <a href="users.php" class="menu-item">
                     <i class="fas fa-users"></i> Users
                 </a>
-                <a href="3admindrivers.php" class="menu-item">
+                <a href="drivers.php" class="menu-item">
                     <i class="fas fa-id-card"></i> Drivers
                 </a>
-                <a href="5adminFareManagement.php" class="menu-item">
+                <a href="fares.php" class="menu-item">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
-                <a href="admin_reports.php" class="menu-item active">
+                <a href="reports.php" class="menu-item active">
                     <i class="fas fa-flag"></i> Reports
                 </a>
-                <a href="4adminsettings.php" class="menu-item">
+                <a href="settings.php" class="menu-item">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
@@ -1738,7 +1738,7 @@ function getStatusBadgeClass($status) {
                         <button type="submit" class="btn btn-primary">
                             <i class="fas fa-filter"></i> Apply Filters
                         </button>
-                        <a href="admin_reports.php" class="btn btn-secondary">
+                        <a href="reports.php" class="btn btn-secondary">
                             <i class="fas fa-redo"></i> Reset
                         </a>
                     </div>
@@ -1845,7 +1845,7 @@ function getStatusBadgeClass($status) {
                         <i class="fas fa-flag"></i>
                         <h3>No Reports Found</h3>
                         <p>No reports match your current filters.</p>
-                        <a href="admin_reports.php" class="btn btn-primary mt-3">
+                        <a href="reports.php" class="btn btn-primary mt-3">
                             <i class="fas fa-redo"></i> Clear Filters
                         </a>
                     </div>
@@ -1970,7 +1970,7 @@ function getStatusBadgeClass($status) {
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report details...</div>';
             modal.style.display = 'block';
             
-            fetch('admin_reports_ajax.php?action=get_report_details&report_id=' + reportId)
+            fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
                     if (data.error) {
@@ -2117,7 +2117,7 @@ function getStatusBadgeClass($status) {
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report for review...</div>';
             modal.style.display = 'block';
             
-            fetch('admin_reports_ajax.php?action=get_report_details&report_id=' + reportId)
+            fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
                     if (data.error) {

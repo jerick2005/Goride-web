@@ -502,7 +502,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_password'])) {
     <div class="reset-container">
         <div class="logo-container">
             <!-- Replace with your logo image path -->
-            <img src="IMG/Screenshot_2025-08-31_010158-removebg-preview__1_-removebg-preview (1).png" alt="GoRide Logo" class="logo-img">
+            <img src="assets/images/Screenshot_2025-08-31_010158-removebg-preview__1_-removebg-preview (1).png" alt="GoRide Logo" class="logo-img">
             <div class="logo-text">Reset Your Password</div>
             <div class="logo-subtext">Create a new secure password for your account</div>
         </div>
@@ -513,7 +513,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_password'])) {
                 <strong>Error!</strong> <?php echo htmlspecialchars($error); ?>
             </div>
             <div class="back-link">
-                <a href="LNS.php"><i class="fas fa-arrow-left"></i> Return to Login</a>
+                <a href="index.php"><i class="fas fa-arrow-left"></i> Return to Login</a>
             </div>
         <?php elseif ($success): ?>
             <div class="alert alert-success">
@@ -521,7 +521,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_password'])) {
                 <strong>Success!</strong> <?php echo htmlspecialchars($success); ?>
             </div>
             <div class="back-link">
-                <a href="LNS.php"><i class="fas fa-sign-in-alt"></i> Login with New Password</a>
+                <a href="index.php"><i class="fas fa-sign-in-alt"></i> Login with New Password</a>
             </div>
         <?php elseif ($show_form && $valid_token): ?>
             <div class="info-box">
@@ -592,7 +592,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['new_password'])) {
             </form>
             
             <div class="back-link">
-                <a href="LNS.php"><i class="fas fa-arrow-left"></i> Back to Login</a>
+                <a href="index.php"><i class="fas fa-arrow-left"></i> Back to Login</a>
             </div>
             
             <div class="footer-text">

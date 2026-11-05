@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in and is a driver
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -131,7 +131,7 @@ try {
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE driver_id = :driver_id AND is_read = 0");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Profile.php");
+            header("Location: profile.php");
             exit();
         }
         
@@ -141,7 +141,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Profile.php");
+            header("Location: profile.php");
             exit();
         }
         
@@ -149,7 +149,7 @@ try {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Profile.php");
+            header("Location: profile.php");
             exit();
         }
     }
@@ -456,7 +456,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
         }
         
-        /* Sidebar Styles - Updated to match Map.php */
+        /* Sidebar Styles - Updated to match map.php */
         .sidebar {
             width: var(--sidebar-width);
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -593,7 +593,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             width: 100%;
         }
         
-        /* Status indicators - Added to match Map.php */
+        /* Status indicators - Added to match map.php */
         .status-indicator {
             display: inline-block;
             width: 10px;
@@ -1237,7 +1237,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
         }
         
-        /* Responsive - Updated to match Map.php */
+        /* Responsive - Updated to match map.php */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
@@ -1336,7 +1336,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
     </style>
 </head>
 <body>
-    <!-- Sidebar Navigation - Updated to match Map.php -->
+    <!-- Sidebar Navigation - Updated to match map.php -->
     <nav class="sidebar">
         <div class="sidebar-header">
             <h2>GoRide</h2>
@@ -1365,27 +1365,27 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="driverdashboard.php" class="nav-link">
+                    <a href="dashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="map.php" class="nav-link">
                         <i class="fas fa-map-marker-alt"></i> Live Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link active">
+                    <a href="profile.php" class="nav-link active">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="driver_report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Passenger
                     </a>
                 </div>
@@ -1394,7 +1394,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
@@ -1506,7 +1506,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             </div>
             
             <div class="notification-footer">
-                <a href="driver_report.php" class="view-all-btn">View Driver Reports</a>
+                <a href="report.php" class="view-all-btn">View Driver Reports</a>
             </div>
         </div>
         

@@ -24,14 +24,14 @@ function getAdminData($pdo, $admin_id) {
 // Function to require admin login
 function requireAdminLogin() {
     if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-        header("Location: LNS.php");
+        header("Location: index.php");
         exit();
     }
 }
 
 // Check if admin is logged in
 if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -137,7 +137,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_ride_status'])
     $stmt->execute([$new_status, $booking_id]);
     
     // Redirect to avoid form resubmission
-    header("Location: 1admindashboard.php");
+    header("Location: dashboard.php");
     exit();
 }
 
@@ -159,7 +159,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['mark_all_read'])) {
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0");
         $stmt->execute();
-        header("Location: 1admindashboard.php");
+        header("Location: dashboard.php");
         exit();
     }
     
@@ -167,14 +167,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
         $stmt->execute([$notification_id]);
-        header("Location: 1admindashboard.php");
+        header("Location: dashboard.php");
         exit();
     }
     
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
-        header("Location: 1admindashboard.php");
+        header("Location: dashboard.php");
         exit();
     }
 }
@@ -906,27 +906,27 @@ if ($notification_count == 0) {
         <!-- Sidebar -->
         <div class="sidebar">
             <div class="sidebar-header">
-                <img src="../IMG/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
+                <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
             
             <div class="sidebar-menu">
-                <a href="1admindashboard.php" class="menu-item active">
+                <a href="dashboard.php" class="menu-item active">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
                 </a>
-                <a href="2adminusers.php" class="menu-item">
+                <a href="users.php" class="menu-item">
                     <i class="fas fa-users"></i> Users
                 </a>
-                <a href="3admindrivers.php" class="menu-item">
+                <a href="drivers.php" class="menu-item">
                     <i class="fas fa-id-card"></i> Drivers
                 </a>
-                <a href="5adminFareManagement.php" class="menu-item">
+                <a href="fares.php" class="menu-item">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
-                <a href="admin_reports.php" class="menu-item">
+                <a href="reports.php" class="menu-item">
     <i class="fas fa-flag"></i> Reports
 </a>
-                <a href="4adminsettings.php" class="menu-item">
+                <a href="settings.php" class="menu-item">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>

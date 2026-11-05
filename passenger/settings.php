@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -63,7 +63,7 @@ try {
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE passenger_id = :passenger_id AND is_read = 0");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Settings.php");
+            header("Location: settings.php");
             exit();
         }
         
@@ -73,7 +73,7 @@ try {
             $stmt->bindParam(':id', $notification_id);
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Settings.php");
+            header("Location: settings.php");
             exit();
         }
         
@@ -81,7 +81,7 @@ try {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
-            header("Location: Settings.php");
+            header("Location: settings.php");
             exit();
         }
     }
@@ -332,7 +332,7 @@ function getInitials($fname, $lname) {
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
         
-        /* Notification Button Styles (Added from Report.php) */
+        /* Notification Button Styles (Added from report.php) */
         .notification-btn {
             position: absolute;
             top: 30px;
@@ -372,7 +372,7 @@ function getInitials($fname, $lname) {
             font-weight: bold;
         }
         
-        /* Notification Panel Styles (Added from Report.php) */
+        /* Notification Panel Styles (Added from report.php) */
         .notification-panel {
             position: absolute;
             top: 90px;
@@ -1139,27 +1139,27 @@ function getInitials($fname, $lname) {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="../1homepage/homepage.php" class="nav-link">
+                    <a href="../passenger/dashboard.php" class="nav-link">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link">
+                    <a href="map.php" class="nav-link">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
@@ -1168,12 +1168,12 @@ function getInitials($fname, $lname) {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link active">
+                <a href="settings.php" class="nav-link active">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="Aboutus.php" class="nav-link">
+                <a href="about.php" class="nav-link">
                     <i class="fas fa-info-circle"></i> About Us
                 </a>
             </div>
@@ -1195,7 +1195,7 @@ function getInitials($fname, $lname) {
             <i class="fas fa-bars"></i>
         </button>
         
-        <!-- Notification Button (Added from Report.php) -->
+        <!-- Notification Button (Added from report.php) -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
             <?php if ($unread_notifications_count > 0): ?>
@@ -1203,7 +1203,7 @@ function getInitials($fname, $lname) {
             <?php endif; ?>
         </div>
         
-        <!-- Notification Panel (Added from Report.php) -->
+        <!-- Notification Panel (Added from report.php) -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
                 <h3>Notifications</h3>
@@ -1589,7 +1589,7 @@ function getInitials($fname, $lname) {
             <?php endif; ?>
         });
         
-        // Notification Panel Toggle (Added from Report.php)
+        // Notification Panel Toggle (Added from report.php)
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
 

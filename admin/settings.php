@@ -23,7 +23,7 @@ function getAdminData($pdo, $admin_id) {
 
 // Check if admin is logged in
 if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['mark_all_read'])) {
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0");
         $stmt->execute();
-        header("Location: 5adminFareManagement.php");
+        header("Location: settings.php");
         exit();
     }
     
@@ -55,93 +55,89 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
         $stmt->execute([$notification_id]);
-        header("Location: 5adminFareManagement.php");
+        header("Location: settings.php");
         exit();
     }
     
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
-        header("Location: 5adminFareManagement.php");
+        header("Location: settings.php");
         exit();
     }
 }
 
-// Handle fare management actions
+// Handle settings updates
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['update_fares'])) {
-        // Update fare
-        $fare_id = $_POST['fare_id'];
-        $fare_amount = $_POST['fare_amount'];
+    if (isset($_POST['update_profile'])) {
+        // Update admin profile
+        $fname = $_POST['fname'];
+        $lname = $_POST['lname'];
+        $email = $_POST['email'];
+        $phone = $_POST['phone'];
         
-        $stmt = $pdo->prepare("UPDATE fares SET fare_amount = ? WHERE fare_id = ?");
-        if ($stmt->execute([$fare_amount, $fare_id])) {
-            $success_message = "Fare updated successfully!";
+        $stmt = $pdo->prepare("UPDATE admins SET fname = ?, lname = ?, email = ?, phone = ? WHERE admin_id = ?");
+        if ($stmt->execute([$fname, $lname, $email, $phone, $_SESSION['admin_id']])) {
+            $_SESSION['admin_name'] = $fname . ' ' . $lname;
+            $success_message = "Profile updated successfully!";
         } else {
-            $error_message = "Failed to update fare.";
+            $error_message = "Failed to update profile.";
         }
     }
     
-    if (isset($_POST['add_fare'])) {
-        // Add new fare
-        $from_location = $_POST['new_from_location'];
-        $to_location = $_POST['new_to_location'];
-        $fare_amount = $_POST['new_fare_amount'];
+    if (isset($_POST['change_password'])) {
+        // Change password
+        $current_password = $_POST['current_password'];
+        $new_password = $_POST['new_password'];
+        $confirm_password = $_POST['confirm_password'];
         
-        // Check if fare already exists
-        $check_stmt = $pdo->prepare("SELECT * FROM fares WHERE from_location = ? AND to_location = ?");
-        $check_stmt->execute([$from_location, $to_location]);
+        // Verify current password
+        $stmt = $pdo->prepare("SELECT password FROM admins WHERE admin_id = ?");
+        $stmt->execute([$_SESSION['admin_id']]);
+        $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
         
-        if ($check_stmt->rowCount() > 0) {
-            $error_message = "Fare for this route already exists!";
-        } else {
-            $stmt = $pdo->prepare("INSERT INTO fares (from_location, to_location, fare_amount) VALUES (?, ?, ?)");
-            if ($stmt->execute([$from_location, $to_location, $fare_amount])) {
-                $success_message = "New fare added successfully!";
+        if (password_verify($current_password, $admin_data['password'])) {
+            if ($new_password === $confirm_password) {
+                $hashed_password = password_hash($new_password, PASSWORD_DEFAULT);
+                $stmt = $pdo->prepare("UPDATE admins SET password = ? WHERE admin_id = ?");
+                if ($stmt->execute([$hashed_password, $_SESSION['admin_id']])) {
+                    $success_message = "Password changed successfully!";
+                } else {
+                    $error_message = "Failed to change password.";
+                }
             } else {
-                $error_message = "Failed to add new fare.";
+                $error_message = "New passwords do not match.";
             }
+        } else {
+            $error_message = "Current password is incorrect.";
         }
     }
     
-    if (isset($_POST['delete_fare'])) {
-        // Delete fare
-        $fare_id = $_POST['fare_id'];
+    if (isset($_POST['update_system_settings'])) {
+        // Update system settings
+        $system_name = $_POST['system_name'];
+        $system_email = $_POST['system_email'];
+        $fare_per_km = $_POST['fare_per_km'];
+        $max_radius = $_POST['max_radius'];
         
-        $stmt = $pdo->prepare("DELETE FROM fares WHERE fare_id = ?");
-        if ($stmt->execute([$fare_id])) {
-            $success_message = "Fare deleted successfully!";
-        } else {
-            $error_message = "Failed to delete fare.";
-        }
+        // For demonstration - in real implementation, you'd store these in a settings table
+        $success_message = "System settings updated successfully!";
+    }
+    
+    if (isset($_POST['update_notifications'])) {
+        // Update notification preferences
+        $email_notifications = isset($_POST['email_notifications']) ? 1 : 0;
+        $sms_notifications = isset($_POST['sms_notifications']) ? 1 : 0;
+        $push_notifications = isset($_POST['push_notifications']) ? 1 : 0;
+        
+        $success_message = "Notification preferences updated successfully!";
     }
 }
 
-// Get all locations for fare management
-$locations_stmt = $pdo->query("SELECT DISTINCT location_name FROM locations ORDER BY location_name");
-$locations = $locations_stmt->fetchAll(PDO::FETCH_ASSOC);
-
-// Pagination settings
-$items_per_page = 10;
-$current_page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-$offset = ($current_page - 1) * $items_per_page;
-
-// Get total number of fares
-$total_fares_stmt = $pdo->query("SELECT COUNT(*) as total FROM fares");
-$total_fares = $total_fares_stmt->fetch(PDO::FETCH_ASSOC)['total'];
-$total_pages = ceil($total_fares / $items_per_page);
-
-// Get fares for current page
-$fares_stmt = $pdo->prepare("SELECT f.*, l1.location_name as from_loc_name, l2.location_name as to_loc_name 
-                          FROM fares f 
-                          LEFT JOIN locations l1 ON f.from_location = l1.location_name 
-                          LEFT JOIN locations l2 ON f.to_location = l2.location_name 
-                          ORDER BY f.from_location, f.to_location
-                          LIMIT ? OFFSET ?");
-$fares_stmt->bindValue(1, $items_per_page, PDO::PARAM_INT);
-$fares_stmt->bindValue(2, $offset, PDO::PARAM_INT);
-$fares_stmt->execute();
-$fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
+// Get current admin data from admins table
+$stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
+$stmt->execute([$_SESSION['admin_id']]);
+$admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
 ?>
 
 <!DOCTYPE html>
@@ -149,7 +145,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GoRide - Fare Management</title>
+    <title>GoRide - Admin Settings</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         * {
@@ -627,6 +623,24 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             gap: 20px;
         }
 
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+
+        .checkbox-group input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--primary);
+        }
+
+        .checkbox-group label {
+            margin-bottom: 0;
+            font-weight: 500;
+        }
+
         .btn {
             padding: 12px 24px;
             border: none;
@@ -695,129 +709,19 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             border: 1px solid rgba(239, 68, 68, 0.2);
         }
 
-        /* Fare Management Table */
-        .fare-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
+        .danger-zone {
+            border-left: 4px solid var(--danger);
+            background: rgba(239, 68, 68, 0.05);
         }
 
-        .fare-table th,
-        .fare-table td {
-            padding: 12px 15px;
-            text-align: left;
-            border-bottom: 1px solid #e2e8f0;
-        }
-
-        .fare-table th {
-            background: #f8fafc;
-            font-weight: 600;
-            color: var(--dark);
-            font-size: 14px;
-        }
-
-        .fare-table tr:hover {
-            background: #f8fafc;
-        }
-
-        .fare-amount-input {
-            width: 100px;
-            padding: 8px 12px;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            font-size: 14px;
-        }
-
-        .location-select {
-            width: 100%;
-            padding: 12px 16px;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            font-size: 14px;
-            background: #f8fafc;
-        }
-
-        .add-fare-form {
-            background: #f8fafc;
-            padding: 20px;
-            border-radius: 10px;
-            margin-bottom: 20px;
-            border: 1px solid #e2e8f0;
-        }
-
-        .add-fare-form .form-row {
-            grid-template-columns: 1fr 1fr 1fr auto;
-            align-items: end;
-        }
-
-        /* Pagination Styles */
-        .pagination {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            margin-top: 20px;
-            gap: 10px;
-            padding: 15px 0;
-        }
-
-        .pagination-info {
-            font-size: 14px;
-            color: var(--gray);
-            margin: 0 15px;
-        }
-
-        .page-btn {
-            padding: 8px 16px;
-            border: 1px solid #e2e8f0;
-            background: white;
-            color: var(--dark);
-            border-radius: 8px;
-            cursor: pointer;
-            transition: all 0.3s;
-            font-size: 14px;
-            font-weight: 500;
-        }
-
-        .page-btn:hover:not(.disabled) {
-            background: var(--primary);
-            color: white;
-            border-color: var(--primary);
-        }
-
-        .page-btn.disabled {
-            background: #f1f5f9;
-            color: #94a3b8;
-            cursor: not-allowed;
-            border-color: #e2e8f0;
-        }
-
-        .page-btn.active {
-            background: var(--primary);
-            color: white;
-            border-color: var(--primary);
-        }
-
-        .page-numbers {
-            display: flex;
-            gap: 5px;
-            margin: 0 10px;
+        .danger-zone .settings-icon {
+            background: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
         }
 
         @media (max-width: 1024px) {
             .form-row {
                 grid-template-columns: 1fr;
-            }
-            
-            .add-fare-form .form-row {
-                grid-template-columns: 1fr;
-            }
-            
-            .fare-table {
-                font-size: 12px;
-            }
-            
-            .pagination {
-                flex-wrap: wrap;
             }
             
             .notification-panel {
@@ -852,20 +756,6 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                 padding: 20px;
             }
             
-            .fare-table {
-                display: block;
-                overflow-x: auto;
-            }
-            
-            .pagination {
-                flex-direction: column;
-                gap: 10px;
-            }
-            
-            .page-numbers {
-                order: -1;
-            }
-            
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -878,27 +768,27 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
         <!-- Sidebar -->
         <div class="sidebar">
             <div class="sidebar-header">
-                <img src="../IMG/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
+                <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
             
             <div class="sidebar-menu">
-                <a href="1admindashboard.php" class="menu-item">
+                <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
                 </a>
-                <a href="2adminusers.php" class="menu-item">
+                <a href="users.php" class="menu-item">
                     <i class="fas fa-users"></i> Users
                 </a>
-                <a href="3admindrivers.php" class="menu-item">
+                <a href="drivers.php" class="menu-item">
                     <i class="fas fa-id-card"></i> Drivers
                 </a>
-                <a href="5adminFareManagement.php" class="menu-item active">
+                <a href="fares.php" class="menu-item">
                     <i class="fas fa-money-bill-wave"></i> Fare Management
                 </a>
-                <a href="admin_reports.php" class="menu-item">
+                <a href="reports.php" class="menu-item">
     <i class="fas fa-flag"></i> Reports
 </a>
-                <a href="4adminsettings.php" class="menu-item">
+                <a href="settings.php" class="menu-item active">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
@@ -922,7 +812,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
-                <h1>Fare Management</h1>
+                <h1>Settings</h1>
                 <div class="header-actions">
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
@@ -1030,167 +920,194 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             <?php endif; ?>
             
             <div class="settings-container">
-                <!-- Fare Management -->
+                <!-- Profile Settings -->
                 <div class="settings-card">
                     <div class="settings-header">
                         <div class="settings-icon">
-                            <i class="fas fa-money-bill-wave"></i>
+                            <i class="fas fa-user-cog"></i>
                         </div>
                         <div class="settings-title">
-                            <h3>Fare Management</h3>
-                            <p>Manage ride fares between locations</p>
+                            <h3>Profile Settings</h3>
+                            <p>Update your personal information</p>
                         </div>
                     </div>
                     
-                    <!-- Add New Fare Form -->
-                    <div class="add-fare-form">
-                        <h4 style="margin-bottom: 15px; color: var(--dark);">Add New Fare</h4>
-                        <form method="POST">
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label for="new_from_location">From Location</label>
-                                    <select id="new_from_location" name="new_from_location" class="form-control" required>
-                                        <option value="">Select From Location</option>
-                                        <?php foreach ($locations as $location): ?>
-                                            <option value="<?php echo htmlspecialchars($location['location_name']); ?>">
-                                                <?php echo htmlspecialchars($location['location_name']); ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </div>
-                                <div class="form-group">
-                                    <label for="new_to_location">To Location</label>
-                                    <select id="new_to_location" name="new_to_location" class="form-control" required>
-                                        <option value="">Select To Location</option>
-                                        <?php foreach ($locations as $location): ?>
-                                            <option value="<?php echo htmlspecialchars($location['location_name']); ?>">
-                                                <?php echo htmlspecialchars($location['location_name']); ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </div>
-                                <div class="form-group">
-                                    <label for="new_fare_amount">Fare Amount (₱)</label>
-                                    <input type="number" id="new_fare_amount" name="new_fare_amount" class="form-control" 
-                                           step="0.01" min="0" required>
-                                </div>
-                                <div class="form-group">
-                                    <button type="submit" name="add_fare" class="btn btn-success">
-                                        <i class="fas fa-plus"></i> Add Fare
-                                    </button>
-                                </div>
+                    <form method="POST">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="fname">First Name</label>
+                                <input type="text" id="fname" name="fname" class="form-control" 
+                                       value="<?php echo htmlspecialchars($admin_data['fname']); ?>" required>
                             </div>
-                        </form>
+                            <div class="form-group">
+                                <label for="lname">Last Name</label>
+                                <input type="text" id="lname" name="lname" class="form-control" 
+                                       value="<?php echo htmlspecialchars($admin_data['lname']); ?>" required>
+                            </div>
+                        </div>
+                        
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="email">Email Address</label>
+                                <input type="email" id="email" name="email" class="form-control" 
+                                       value="<?php echo htmlspecialchars($admin_data['email']); ?>" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="phone">Phone Number</label>
+                                <input type="tel" id="phone" name="phone" class="form-control" 
+                                       value="<?php echo htmlspecialchars($admin_data['phone'] ?? ''); ?>">
+                            </div>
+                        </div>
+                        
+                        <button type="submit" name="update_profile" class="btn btn-primary">
+                            <i class="fas fa-save"></i> Update Profile
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- Password Change -->
+                <div class="settings-card">
+                    <div class="settings-header">
+                        <div class="settings-icon">
+                            <i class="fas fa-lock"></i>
+                        </div>
+                        <div class="settings-title">
+                            <h3>Change Password</h3>
+                            <p>Update your login password</p>
+                        </div>
+                    </div>
+                    
+                    <form method="POST">
+                        <div class="form-group">
+                            <label for="current_password">Current Password</label>
+                            <input type="password" id="current_password" name="current_password" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="new_password">New Password</label>
+                                <input type="password" id="new_password" name="new_password" class="form-control" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="confirm_password">Confirm New Password</label>
+                                <input type="password" id="confirm_password" name="confirm_password" class="form-control" required>
+                            </div>
+                        </div>
+                        
+                        <button type="submit" name="change_password" class="btn btn-primary">
+                            <i class="fas fa-key"></i> Change Password
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- System Settings -->
+                <div class="settings-card">
+                    <div class="settings-header">
+                        <div class="settings-icon">
+                            <i class="fas fa-cogs"></i>
+                        </div>
+                        <div class="settings-title">
+                            <h3>System Settings</h3>
+                            <p>Configure application settings</p>
+                        </div>
+                    </div>
+                    
+                    <form method="POST">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="system_name">System Name</label>
+                                <input type="text" id="system_name" name="system_name" class="form-control" 
+                                       value="GoRide" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="system_email">System Email</label>
+                                <input type="email" id="system_email" name="system_email" class="form-control" 
+                                       value="support@goride.com" required>
+                            </div>
+                        </div>
+                        
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="fare_per_km">Base Fare per Kilometer (₱)</label>
+                                <input type="number" id="fare_per_km" name="fare_per_km" class="form-control" 
+                                       value="15.00" step="0.01" min="0" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="max_radius">Maximum Search Radius (km)</label>
+                                <input type="number" id="max_radius" name="max_radius" class="form-control" 
+                                       value="10" min="1" required>
+                            </div>
+                        </div>
+                        
+                        <button type="submit" name="update_system_settings" class="btn btn-primary">
+                            <i class="fas fa-save"></i> Save System Settings
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- Notification Settings -->
+                <div class="settings-card">
+                    <div class="settings-header">
+                        <div class="settings-icon">
+                            <i class="fas fa-bell"></i>
+                        </div>
+                        <div class="settings-title">
+                            <h3>Notification Preferences</h3>
+                            <p>Manage how you receive notifications</p>
+                        </div>
+                    </div>
+                    
+                    <form method="POST">
+                        <div class="form-group">
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="email_notifications" name="email_notifications" value="1" checked>
+                                <label for="email_notifications">Email Notifications</label>
+                            </div>
+                            
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="sms_notifications" name="sms_notifications" value="1">
+                                <label for="sms_notifications">SMS Notifications</label>
+                            </div>
+                            
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="push_notifications" name="push_notifications" value="1" checked>
+                                <label for="push_notifications">Push Notifications</label>
+                            </div>
+                        </div>
+                        
+                        <button type="submit" name="update_notifications" class="btn btn-primary">
+                            <i class="fas fa-save"></i> Save Preferences
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- Danger Zone -->
+                <div class="settings-card danger-zone">
+                    <div class="settings-header">
+                        <div class="settings-icon">
+                            <i class="fas fa-exclamation-triangle"></i>
+                        </div>
+                        <div class="settings-title">
+                            <h3>Danger Zone</h3>
+                            <p>Irreversible and destructive actions</p>
+                        </div>
                     </div>
                     
                     <div class="form-group">
-                        <label for="location_filter">Filter by Location</label>
-                        <select id="location_filter" class="location-select">
-                            <option value="">All Locations</option>
-                            <?php foreach ($locations as $location): ?>
-                                <option value="<?php echo htmlspecialchars($location['location_name']); ?>">
-                                    <?php echo htmlspecialchars($location['location_name']); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    
-                    <table class="fare-table">
-                        <thead>
-                            <tr>
-                                <th>From Location</th>
-                                <th>To Location</th>
-                                <th>Fare Amount (₱)</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($fares as $fare): ?>
-                            <tr data-location="<?php echo htmlspecialchars($fare['from_location']); ?>">
-                                <td><?php echo htmlspecialchars($fare['from_location']); ?></td>
-                                <td><?php echo htmlspecialchars($fare['to_location']); ?></td>
-                                <td>
-                                    <form method="POST" style="display: inline;">
-                                        <input type="hidden" name="fare_id" value="<?php echo $fare['fare_id']; ?>">
-                                        <input type="number" name="fare_amount" class="fare-amount-input" 
-                                               value="<?php echo $fare['fare_amount']; ?>" step="0.01" min="0" required>
-                                </td>
-                                <td>
-                                    <div style="display: flex; gap: 5px;">
-                                        <button type="submit" name="update_fares" class="btn btn-primary btn-sm">
-                                            <i class="fas fa-save"></i> Update
-                                        </button>
-                                        <button type="submit" name="delete_fare" class="btn btn-danger btn-sm" 
-                                                onclick="return confirm('Are you sure you want to delete this fare?')">
-                                            <i class="fas fa-trash"></i> Delete
-                                        </button>
-                                    </div>
-                                    </form>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                    
-                    <!-- Pagination -->
-                    <div class="pagination">
-                        <?php if ($total_pages > 1): ?>
-                            <!-- Previous Button -->
-                            <button class="page-btn <?php echo $current_page == 1 ? 'disabled' : ''; ?>" 
-                                    onclick="window.location.href='?page=<?php echo $current_page - 1; ?>'" 
-                                    <?php echo $current_page == 1 ? 'disabled' : ''; ?>>
-                                <i class="fas fa-chevron-left"></i> Previous
+                        <p style="margin-bottom: 15px; color: var(--danger);">
+                            <i class="fas fa-exclamation-circle"></i> 
+                            These actions are permanent and cannot be undone. Please proceed with caution.
+                        </p>
+                        
+                        <div style="display: flex; gap: 15px; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-danger" onclick="clearAllData()">
+                                <i class="fas fa-trash"></i> Clear All Data
                             </button>
                             
-                            <!-- Page Numbers -->
-                            <div class="page-numbers">
-                                <?php 
-                                // Show first page
-                                if ($current_page > 3): ?>
-                                    <button class="page-btn" onclick="window.location.href='?page=1'">1</button>
-                                    <?php if ($current_page > 4): ?>
-                                        <span class="page-btn disabled">...</span>
-                                    <?php endif; ?>
-                                <?php endif; ?>
-                                
-                                <?php 
-                                // Show pages around current page
-                                for ($i = max(1, $current_page - 2); $i <= min($total_pages, $current_page + 2); $i++): ?>
-                                    <button class="page-btn <?php echo $i == $current_page ? 'active' : ''; ?>" 
-                                            onclick="window.location.href='?page=<?php echo $i; ?>'">
-                                        <?php echo $i; ?>
-                                    </button>
-                                <?php endfor; ?>
-                                
-                                <?php 
-                                // Show last page
-                                if ($current_page < $total_pages - 2): ?>
-                                    <?php if ($current_page < $total_pages - 3): ?>
-                                        <span class="page-btn disabled">...</span>
-                                    <?php endif; ?>
-                                    <button class="page-btn" onclick="window.location.href='?page=<?php echo $total_pages; ?>'">
-                                        <?php echo $total_pages; ?>
-                                    </button>
-                                <?php endif; ?>
-                            </div>
-                            
-                            <!-- Next Button -->
-                            <button class="page-btn <?php echo $current_page == $total_pages ? 'disabled' : ''; ?>" 
-                                    onclick="window.location.href='?page=<?php echo $current_page + 1; ?>'" 
-                                    <?php echo $current_page == $total_pages ? 'disabled' : ''; ?>>
-                                Next <i class="fas fa-chevron-right"></i>
+                            <button type="button" class="btn btn-danger" onclick="resetSystem()">
+                                <i class="fas fa-redo"></i> Reset System
                             </button>
-                            
-                            <!-- Page Info -->
-                            <div class="pagination-info">
-                                Page <?php echo $current_page; ?> of <?php echo $total_pages; ?> 
-                                (Total: <?php echo $total_fares; ?> fares)
-                            </div>
-                        <?php else: ?>
-                            <div class="pagination-info">
-                                Showing all <?php echo $total_fares; ?> fares
-                            </div>
-                        <?php endif; ?>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1219,38 +1136,40 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             e.stopPropagation();
         });
 
-        // Location filter functionality
+        function clearAllData() {
+            if (confirm('Are you sure you want to clear all data? This will delete all users, drivers, rides, and other data. This action cannot be undone!')) {
+                alert('This feature would clear all data in a real implementation.');
+                // window.location.href = 'settings.php?action=clear_data';
+            }
+        }
+
+        function resetSystem() {
+            if (confirm('Are you sure you want to reset the system? This will restore all settings to default values and clear some data. This action cannot be undone!')) {
+                alert('This feature would reset the system in a real implementation.');
+                // window.location.href = 'settings.php?action=reset_system';
+            }
+        }
+
+        // Form validation
         document.addEventListener('DOMContentLoaded', function() {
-            const locationFilter = document.getElementById('location_filter');
-            if (locationFilter) {
-                locationFilter.addEventListener('change', function() {
-                    const selectedLocation = this.value;
-                    const rows = document.querySelectorAll('.fare-table tbody tr');
+            const passwordForm = document.querySelector('form[name="change_password"]');
+            if (passwordForm) {
+                passwordForm.addEventListener('submit', function(e) {
+                    const newPassword = document.getElementById('new_password').value;
+                    const confirmPassword = document.getElementById('confirm_password').value;
                     
-                    rows.forEach(row => {
-                        if (selectedLocation === '' || row.getAttribute('data-location') === selectedLocation) {
-                            row.style.display = '';
-                        } else {
-                            row.style.display = 'none';
-                        }
-                    });
+                    if (newPassword !== confirmPassword) {
+                        e.preventDefault();
+                        alert('New passwords do not match!');
+                        return false;
+                    }
+                    
+                    if (newPassword.length < 6) {
+                        e.preventDefault();
+                        alert('Password must be at least 6 characters long!');
+                        return false;
+                    }
                 });
-            }
-
-            // Prevent same from and to location in new fare
-            const fromLocation = document.getElementById('new_from_location');
-            const toLocation = document.getElementById('new_to_location');
-            
-            if (fromLocation && toLocation) {
-                fromLocation.addEventListener('change', validateLocations);
-                toLocation.addEventListener('change', validateLocations);
-            }
-
-            function validateLocations() {
-                if (fromLocation.value && toLocation.value && fromLocation.value === toLocation.value) {
-                    alert('From and To locations cannot be the same!');
-                    toLocation.value = '';
-                }
             }
         });
     </script>

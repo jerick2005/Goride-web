@@ -3,7 +3,7 @@ session_start();
 
 // Check if user is logged in
 if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: LNS.php");
+    header("Location: index.php");
     exit();
 }
 
@@ -429,7 +429,7 @@ try {
                             $_SESSION['success'] = "Ride requested successfully! The driver will be notified.";
                         }
                         
-                        header("Location: History.php?filter=active");
+                        header("Location: history.php?filter=active");
                         exit();
                     } else {
                         $error = "Failed to request ride. Please try again.";
@@ -2177,27 +2177,27 @@ function getDriverAvatar($driver, $size = 'small') {
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
-                    <a href="homepage.php" class="nav-link active">
+                    <a href="dashboard.php" class="nav-link active">
                         <i class="fas fa-tachometer-alt"></i> Dashboard
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Map.php" class="nav-link ">
+                    <a href="map.php" class="nav-link ">
                         <i class="fas fa-map-marked-alt"></i> Map
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="History.php" class="nav-link">
+                    <a href="history.php" class="nav-link">
                         <i class="fas fa-history"></i> History
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Profile.php" class="nav-link">
+                    <a href="profile.php" class="nav-link">
                         <i class="fas fa-user"></i> Profile
                     </a>
                 </div>
                 <div class="nav-item">
-                    <a href="Report.php" class="nav-link">
+                    <a href="report.php" class="nav-link">
                         <i class="fas fa-flag"></i> Report Driver
                     </a>
                 </div>
@@ -2206,12 +2206,12 @@ function getDriverAvatar($driver, $size = 'small') {
             <div class="sidebar-divider"></div>
             
             <div class="nav-item">
-                <a href="Settings.php" class="nav-link">
+                <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
             <div class="nav-item">
-                <a href="Aboutus.php" class="nav-link">
+                <a href="about.php" class="nav-link">
                     <i class="fas fa-info-circle"></i> About Us
                 </a>
             </div>
@@ -2396,7 +2396,7 @@ function getDriverAvatar($driver, $size = 'small') {
                                 <i class="fas fa-exclamation-triangle me-2"></i>
                                 You have a pending ride request. Please wait for driver response or cancel your current request before requesting another ride.
                                 <div class="mt-2">
-                                    <a href="History.php?filter=active" class="btn btn-sm btn-primary">View Active Requests</a>
+                                    <a href="history.php?filter=active" class="btn btn-sm btn-primary">View Active Requests</a>
                                 </div>
                             </div>
                         <?php endif; ?>
