@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in as passenger
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $error = '';
@@ -22,23 +12,23 @@ $total_earnings = 0;
 $average_rating = 5.00;
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Check if driver_id is provided
     if (!isset($_GET['driver_id'])) {
         header("Location: ../passenger/dashboard.php");
         exit();
     }
-    
+
     $driver_id = $_GET['driver_id'];
-    
+
     // Get driver information
     $stmt = $conn->prepare("SELECT * FROM drivers WHERE driver_id = :driver_id");
     $stmt->bindParam(':driver_id', $driver_id);
     $stmt->execute();
     $driver_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$driver_info) {
         $error = "Driver not found.";
     } else {
@@ -53,11 +43,11 @@ try {
         $stmt->bindParam(':driver_id', $driver_id);
         $stmt->execute();
         $stats = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         $total_rides = $stats['total_rides'];
         $total_earnings = $stats['total_earnings'];
         $average_rating = $driver_info['rating'];
-        
+
         // Get driver reviews
         $stmt = $conn->prepare("
             SELECT rb.*, p.fname, p.lname, p.profile_image
@@ -71,7 +61,7 @@ try {
         $stmt->bindParam(':driver_id', $driver_id);
         $stmt->execute();
         $reviews = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
+
         // Get recent completed rides
         $stmt = $conn->prepare("
             SELECT rb.*, p.fname, p.lname
@@ -85,7 +75,7 @@ try {
         $stmt->execute();
         $recent_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
-    
+
 } catch (PDOException $e) {
     $error = "Database error: " . $e->getMessage();
 }
@@ -111,19 +101,19 @@ function generateStarRating($rating) {
     $fullStars = floor($rating);
     $hasHalfStar = ($rating - $fullStars) >= 0.5;
     $emptyStars = 5 - $fullStars - ($hasHalfStar ? 1 : 0);
-    
+
     for ($i = 0; $i < $fullStars; $i++) {
         $html .= '<i class="fas fa-star text-warning"></i>';
     }
-    
+
     if ($hasHalfStar) {
         $html .= '<i class="fas fa-star-half-alt text-warning"></i>';
     }
-    
+
     for ($i = 0; $i < $emptyStars; $i++) {
         $html .= '<i class="far fa-star text-warning"></i>';
     }
-    
+
     return $html;
 }
 
@@ -169,21 +159,21 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             --border-radius-sm: 12px;
             --border-radius-xs: 8px;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background: linear-gradient(135deg, #f5f7fb 0%, #e4edf5 100%);
             min-height: 100vh;
             color: var(--dark);
             line-height: 1.6;
         }
-        
+
         /* Header Styles */
         .profile-header {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -193,7 +183,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             overflow: hidden;
             margin-bottom: 40px;
         }
-        
+
         .profile-header::before {
             content: "";
             position: absolute;
@@ -205,7 +195,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             border-radius: 50%;
             z-index: 1;
         }
-        
+
         .profile-header::after {
             content: "";
             position: absolute;
@@ -217,7 +207,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             border-radius: 50%;
             z-index: 1;
         }
-        
+
         .container {
             max-width: 1200px;
             margin: 0 auto;
@@ -225,14 +215,14 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             position: relative;
             z-index: 2;
         }
-        
+
         .header-content {
             display: flex;
             align-items: center;
             justify-content: space-between;
             margin-bottom: 40px;
         }
-        
+
         .back-button {
             display: inline-flex;
             align-items: center;
@@ -246,25 +236,25 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             backdrop-filter: blur(10px);
             border: 1px solid rgba(255, 255, 255, 0.2);
         }
-        
+
         .back-button:hover {
             background: rgba(255, 255, 255, 0.25);
             transform: translateY(-2px);
             color: var(--white);
         }
-        
+
         .back-button i {
             margin-right: 8px;
             font-size: 1.1rem;
         }
-        
+
         .driver-intro {
             display: flex;
             align-items: center;
             gap: 30px;
             flex-wrap: wrap;
         }
-        
+
         .driver-avatar-large {
             width: 140px;
             height: 140px;
@@ -282,18 +272,18 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             position: relative;
             z-index: 2;
         }
-        
+
         .driver-avatar-large img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .driver-intro-details {
             flex: 1;
             min-width: 300px;
         }
-        
+
         .driver-name {
             font-size: 2.8rem;
             font-weight: 800;
@@ -301,21 +291,21 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             color: var(--white);
             line-height: 1.2;
         }
-        
+
         .driver-tagline {
             font-size: 1.2rem;
             color: rgba(255, 255, 255, 0.9);
             margin-bottom: 20px;
             max-width: 600px;
         }
-        
+
         .driver-meta {
             display: flex;
             align-items: center;
             gap: 20px;
             flex-wrap: wrap;
         }
-        
+
         .status-badge {
             display: inline-flex;
             align-items: center;
@@ -327,7 +317,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             backdrop-filter: blur(10px);
             border: 1px solid rgba(255, 255, 255, 0.3);
         }
-        
+
         .status-indicator {
             width: 10px;
             height: 10px;
@@ -336,13 +326,13 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             margin-right: 8px;
             animation: pulse 2s infinite;
         }
-        
+
         @keyframes pulse {
             0% { opacity: 1; }
             50% { opacity: 0.5; }
             100% { opacity: 1; }
         }
-        
+
         .rating-display {
             display: flex;
             align-items: center;
@@ -350,19 +340,19 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             font-size: 1.1rem;
             color: var(--white);
         }
-        
+
         .rating-number {
             font-weight: 700;
             background: rgba(0, 0, 0, 0.2);
             padding: 5px 12px;
             border-radius: var(--border-radius-xs);
         }
-        
+
         /* Main Content */
         .main-content {
             padding: 0 0 60px;
         }
-        
+
         /* Stats Grid */
         .stats-grid {
             display: grid;
@@ -370,7 +360,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             gap: 25px;
             margin-bottom: 40px;
         }
-        
+
         .stat-card {
             background: var(--white);
             border-radius: var(--border-radius);
@@ -381,13 +371,13 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             transition: var(--transition);
             border: 1px solid var(--light-gray);
         }
-        
+
         .stat-card:hover {
             transform: translateY(-5px);
             box-shadow: var(--card-shadow-hover);
             border-color: var(--primary-light);
         }
-        
+
         .stat-icon {
             width: 60px;
             height: 60px;
@@ -400,7 +390,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             color: var(--white);
             font-size: 1.5rem;
         }
-        
+
         .stat-info h3 {
             font-size: 2rem;
             font-weight: 800;
@@ -408,13 +398,13 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             color: var(--dark);
             line-height: 1;
         }
-        
+
         .stat-info p {
             color: var(--medium-gray);
             margin: 0;
             font-size: 0.95rem;
         }
-        
+
         /* Card Styles */
         .card {
             background: var(--white);
@@ -425,11 +415,11 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             border: 1px solid var(--light-gray);
             overflow: hidden;
         }
-        
+
         .card:hover {
             box-shadow: var(--card-shadow-hover);
         }
-        
+
         .card-header {
             background: linear-gradient(135deg, var(--white) 0%, var(--light) 100%);
             border-bottom: 1px solid var(--light-gray);
@@ -441,22 +431,22 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             align-items: center;
             gap: 10px;
         }
-        
+
         .card-header i {
             color: var(--primary);
         }
-        
+
         .card-body {
             padding: 25px;
         }
-        
+
         /* Info Grid */
         .info-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
             gap: 25px;
         }
-        
+
         .info-item {
             display: flex;
             align-items: flex-start;
@@ -465,12 +455,12 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             border-radius: var(--border-radius-sm);
             transition: var(--transition);
         }
-        
+
         .info-item:hover {
             background: var(--light-gray);
             transform: translateX(5px);
         }
-        
+
         .info-icon {
             width: 45px;
             height: 45px;
@@ -484,28 +474,28 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             font-size: 1.1rem;
             flex-shrink: 0;
         }
-        
+
         .info-content h5 {
             margin: 0 0 5px;
             font-size: 0.95rem;
             color: var(--medium-gray);
             font-weight: 500;
         }
-        
+
         .info-content p {
             margin: 0;
             font-weight: 600;
             color: var(--dark);
             font-size: 1.1rem;
         }
-        
+
         /* Review Styles */
         .review-item {
             border-bottom: 1px solid var(--light-gray);
             padding: 25px 0;
             transition: var(--transition);
         }
-        
+
         .review-item:hover {
             background: var(--light);
             padding-left: 15px;
@@ -514,17 +504,17 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             margin-right: -15px;
             border-radius: var(--border-radius-sm);
         }
-        
+
         .review-item:last-child {
             border-bottom: none;
         }
-        
+
         .review-header {
             display: flex;
             align-items: center;
             margin-bottom: 15px;
         }
-        
+
         .reviewer-avatar {
             width: 50px;
             height: 50px;
@@ -539,42 +529,42 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             overflow: hidden;
             flex-shrink: 0;
         }
-        
+
         .reviewer-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .reviewer-info {
             flex: 1;
         }
-        
+
         .reviewer-info h5 {
             margin: 0;
             font-size: 1.1rem;
             color: var(--dark);
             font-weight: 600;
         }
-        
+
         .review-date {
             font-size: 0.85rem;
             color: var(--medium-gray);
             margin-top: 3px;
         }
-        
+
         .review-rating {
             color: #FFC107;
             margin-bottom: 10px;
             font-size: 1.1rem;
         }
-        
+
         .review-text {
             color: var(--dark-gray);
             line-height: 1.7;
             font-size: 0.95rem;
         }
-        
+
         /* Ride History */
         .ride-item {
             display: flex;
@@ -585,12 +575,12 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             margin-bottom: 15px;
             transition: var(--transition);
         }
-        
+
         .ride-item:hover {
             background: var(--light-gray);
             transform: translateX(5px);
         }
-        
+
         .ride-icon {
             width: 50px;
             height: 50px;
@@ -604,48 +594,48 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             font-size: 1.2rem;
             flex-shrink: 0;
         }
-        
+
         .route-info {
             flex: 1;
         }
-        
+
         .route-info h6 {
             margin: 0;
             font-size: 1rem;
             color: var(--dark);
             font-weight: 600;
         }
-        
+
         .route-details {
             display: flex;
             align-items: center;
             margin-top: 5px;
         }
-        
+
         .route-details .text-muted {
             font-size: 0.9rem;
             color: var(--medium-gray);
         }
-        
+
         .ride-details {
             display: flex;
             flex-direction: column;
             align-items: flex-end;
             text-align: right;
         }
-        
+
         .ride-fare {
             font-weight: 700;
             color: var(--primary);
             font-size: 1.2rem;
         }
-        
+
         .ride-date {
             color: var(--medium-gray);
             font-size: 0.85rem;
             margin-top: 5px;
         }
-        
+
         /* Alert Styles */
         .alert {
             border-radius: var(--border-radius-sm);
@@ -654,13 +644,13 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             border: none;
             box-shadow: var(--card-shadow);
         }
-        
+
         .alert-danger {
             background: linear-gradient(135deg, #fee 0%, #fff5f5 100%);
             color: var(--danger);
             border-left: 4px solid var(--danger);
         }
-        
+
         /* Action Button */
         .action-card {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -670,18 +660,18 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             text-align: center;
             box-shadow: var(--card-shadow);
         }
-        
+
         .action-card h4 {
             font-weight: 700;
             margin-bottom: 15px;
             font-size: 1.5rem;
         }
-        
+
         .action-card p {
             color: rgba(255, 255, 255, 0.9);
             margin-bottom: 25px;
         }
-        
+
         .btn-action {
             background: var(--white);
             color: var(--primary);
@@ -696,38 +686,38 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             gap: 10px;
             text-decoration: none;
         }
-        
+
         .btn-action:hover {
             background: var(--light);
             transform: translateY(-3px);
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
             color: var(--primary-dark);
         }
-        
+
         .btn-action.disabled {
             background: var(--light-gray);
             color: var(--medium-gray);
             cursor: not-allowed;
         }
-        
+
         .btn-action.disabled:hover {
             transform: none;
             box-shadow: none;
         }
-        
+
         /* Empty State */
         .empty-state {
             text-align: center;
             padding: 40px 20px;
             color: var(--medium-gray);
         }
-        
+
         .empty-state i {
             font-size: 3rem;
             margin-bottom: 15px;
             color: var(--light-gray);
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .header-content {
@@ -735,77 +725,77 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                 align-items: flex-start;
                 gap: 20px;
             }
-            
+
             .driver-intro {
                 flex-direction: column;
                 text-align: center;
                 gap: 20px;
             }
-            
+
             .driver-avatar-large {
                 margin: 0 auto;
             }
-            
+
             .driver-meta {
                 justify-content: center;
             }
         }
-        
+
         @media (max-width: 768px) {
             .driver-name {
                 font-size: 2.2rem;
             }
-            
+
             .stats-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .info-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .ride-item {
                 flex-direction: column;
                 align-items: flex-start;
             }
-            
+
             .ride-details {
                 align-items: flex-start;
                 text-align: left;
                 margin-top: 15px;
             }
-            
+
             .profile-header {
                 padding: 60px 0 30px;
             }
         }
-        
+
         @media (max-width: 576px) {
             .driver-name {
                 font-size: 1.8rem;
             }
-            
+
             .driver-avatar-large {
                 width: 120px;
                 height: 120px;
                 font-size: 2.5rem;
             }
-            
+
             .stat-card {
                 flex-direction: column;
                 text-align: center;
                 padding: 20px;
             }
-            
+
             .stat-icon {
                 margin-right: 0;
                 margin-bottom: 15px;
             }
-            
+
             .card-header {
                 padding: 20px;
             }
-            
+
             .card-body {
                 padding: 20px;
             }
@@ -821,7 +811,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                     <i class="fas fa-arrow-left"></i> Back to Dashboard
                 </a>
             </div>
-            
+
             <?php if (!empty($error)): ?>
                 <div class="alert alert-danger">
                     <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error; ?>
@@ -836,18 +826,18 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             <span><?php echo $driver_initials; ?></span>
                         <?php endif; ?>
                     </div>
-                    
+
                     <!-- Driver Details -->
                     <div class="driver-intro-details">
                         <h1 class="driver-name"><?php echo $driver_full_name; ?></h1>
                         <p class="driver-tagline">Professional driver committed to providing safe, comfortable, and timely rides.</p>
-                        
+
                         <div class="driver-meta">
                             <div class="status-badge">
                                 <span class="status-indicator"></span>
                                 <?php echo $driver_info['online_status'] == 1 ? 'Online Now • Accepting Rides' : 'Currently Offline'; ?>
                             </div>
-                            
+
                             <div class="rating-display">
                                 <?php echo generateStarRating($driver_info['rating']); ?>
                                 <span class="rating-number"><?php echo number_format($driver_info['rating'], 1); ?></span>
@@ -859,7 +849,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
             <?php endif; ?>
         </div>
     </header>
-    
+
     <!-- Main Content -->
     <main class="main-content">
         <div class="container">
@@ -877,7 +867,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             <p>Total Rides Completed</p>
                         </div>
                     </div>
-                    
+
                     <div class="stat-card">
                         <div class="stat-icon">
                             <i class="fas fa-money-bill-wave"></i>
@@ -887,7 +877,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             <p>Total Earnings</p>
                         </div>
                     </div>
-                    
+
                     <div class="stat-card">
                         <div class="stat-icon">
                             <i class="fas fa-star"></i>
@@ -897,7 +887,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             <p>Average Rating</p>
                         </div>
                     </div>
-                    
+
                     <div class="stat-card">
                         <div class="stat-icon">
                             <i class="fas fa-calendar-alt"></i>
@@ -908,7 +898,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                         </div>
                     </div>
                 </div>
-                
+
                 <div class="row">
                     <!-- Left Column: Driver Information & Recent Rides -->
                     <div class="col-lg-7">
@@ -928,7 +918,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <p><?php echo !empty($driver_info['phone']) ? htmlspecialchars($driver_info['phone']) : 'Not provided'; ?></p>
                                         </div>
                                     </div>
-                                    
+
                                     <div class="info-item">
                                         <div class="info-icon">
                                             <i class="fas fa-envelope"></i>
@@ -938,7 +928,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <p><?php echo htmlspecialchars($driver_info['email']); ?></p>
                                         </div>
                                     </div>
-                                    
+
                                     <div class="info-item">
                                         <div class="info-icon">
                                             <i class="fas fa-motorcycle"></i>
@@ -948,7 +938,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <p><?php echo htmlspecialchars($driver_info['vehicle_type']); ?></p>
                                         </div>
                                     </div>
-                                    
+
                                     <div class="info-item">
                                         <div class="info-icon">
                                             <i class="fas fa-tag"></i>
@@ -958,7 +948,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <p><?php echo htmlspecialchars($driver_info['vehicle_plate']); ?></p>
                                         </div>
                                     </div>
-                                    
+
                                     <div class="info-item">
                                         <div class="info-icon">
                                             <i class="fas fa-id-card"></i>
@@ -968,7 +958,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                             <p><?php echo !empty($driver_info['license_number']) ? htmlspecialchars($driver_info['license_number']) : 'Verified'; ?></p>
                                         </div>
                                     </div>
-                                    
+
                                     <div class="info-item">
                                         <div class="info-icon">
                                             <i class="fas fa-map-marker-alt"></i>
@@ -981,7 +971,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                 </div>
                             </div>
                         </div>
-                        
+
                         <!-- Recent Rides Card -->
                         <div class="card animate__animated animate__fadeInLeft">
                             <div class="card-header">
@@ -1018,7 +1008,7 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                             </div>
                         </div>
                     </div>
-                    
+
                     <!-- Right Column: Reviews & Action Card -->
                     <div class="col-lg-5">
                         <!-- Reviews Card -->
@@ -1061,12 +1051,12 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                                 <?php endif; ?>
                             </div>
                         </div>
-                        
+
                         <!-- Action Card -->
                         <div class="action-card animate__animated animate__fadeInUp">
                             <h4>Ready to Ride?</h4>
                             <p>Book <?php echo htmlspecialchars($driver_info['fname']); ?> for your next journey</p>
-                            
+
                             <?php if ($driver_info['online_status'] == 1): ?>
                                 <a href="../passenger/dashboard.php?driver_id=<?php echo $driver_id; ?>" class="btn-action">
                                     <i class="fas fa-motorcycle"></i> Request Ride Now
@@ -1100,21 +1090,21 @@ $driver_initials = getInitials($driver_info['fname'] ?? '', $driver_info['lname'
                     var elementBottom = elementTop + $(this).outerHeight();
                     var viewportTop = $(window).scrollTop();
                     var viewportBottom = viewportTop + $(window).height();
-                    
+
                     if (elementBottom > viewportTop && elementTop < viewportBottom) {
                         $(this).addClass('animate__fadeIn');
                     }
                 });
             }
-            
+
             // Initial animation check
             animateOnScroll();
-            
+
             // Check on scroll
             $(window).scroll(function() {
                 animateOnScroll();
             });
-            
+
             // Smooth scroll for anchor links
             $('a[href^="#"]').on('click', function(event) {
                 var target = $(this.getAttribute('href'));

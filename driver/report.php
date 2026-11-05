@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_driver();
 
-// Check if user is logged in and is a driver
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $success_message = '';
@@ -25,22 +15,22 @@ $recent_notifications = [];
 $online_status = 0; // Added online status variable
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get driver information
     $stmt = $conn->prepare("SELECT * FROM drivers WHERE driver_id = :driver_id");
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $driver_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$driver_info) {
         throw new Exception("Driver information not found.");
     }
-    
+
     // Get the current online status
     $online_status = $driver_info['online_status'] ?? 0;
-    
+
     // Get all passengers (for dropdown selection) - REPORTING PASSENGERS ONLY
     $stmt = $conn->prepare("
         SELECT passenger_id, fname, lname, email, phone, rating 
@@ -50,7 +40,7 @@ try {
     ");
     $stmt->execute();
     $passengers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get recent rides for this driver (with passengers only)
     $stmt = $conn->prepare("
         SELECT DISTINCT rb.passenger_id, p.fname, p.lname, p.phone, p.rating
@@ -65,7 +55,7 @@ try {
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get driver's reports - ONLY REPORTS AGAINST PASSENGERS
     $stmt = $conn->prepare("
         SELECT ur.*, 
@@ -86,7 +76,7 @@ try {
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $user_reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Create notifications table if it doesn't exist
     $conn->exec("
         CREATE TABLE IF NOT EXISTS driver_notifications (
@@ -103,7 +93,7 @@ try {
             FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
         )
     ");
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -115,7 +105,7 @@ try {
     $stmt->execute();
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
     $unread_notifications_count = $result ? $result['count'] : 0;
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -127,7 +117,7 @@ try {
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -137,7 +127,7 @@ try {
             header("Location: report.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE id = :id AND driver_id = :driver_id");
@@ -147,7 +137,7 @@ try {
             header("Location: report.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
@@ -156,7 +146,7 @@ try {
             exit();
         }
     }
-    
+
     // Process report submission - DRIVER REPORTING PASSENGER
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_report'])) {
         $reported_passenger_id = $_POST['reported_passenger_id'];
@@ -164,7 +154,7 @@ try {
         $report_title = $_POST['report_title'];
         $report_description = $_POST['report_description'];
         $ride_id = $_POST['ride_id'] ?? null;
-        
+
         // Validate required fields
         if (empty($reported_passenger_id) || empty($report_type) || empty($report_title) || empty($report_description)) {
             $error_message = "All required fields must be completed.";
@@ -179,11 +169,11 @@ try {
                     $file_name = $file['name'];
                     $file_tmp = $file['tmp_name'];
                     $file_size = $file['size'];
-                    
+
                     // Validate file type
                     $allowed_types = ['jpg', 'jpeg', 'png', 'gif', 'pdf'];
                     $file_ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
-                    
+
                     if (!in_array($file_ext, $allowed_types)) {
                         $error_message = "Only JPG, JPEG, PNG, GIF, and PDF files are allowed.";
                     } elseif ($file_size > 5 * 1024 * 1024) { // 5MB limit
@@ -192,14 +182,14 @@ try {
                         // Generate unique filename
                         $new_filename = 'evidence_' . uniqid() . '_' . time() . '.' . $file_ext;
                         $upload_dir = '../uploads/reports/';
-                        
+
                         // Create directory if it doesn't exist
                         if (!file_exists($upload_dir)) {
                             mkdir($upload_dir, 0777, true);
                         }
-                        
+
                         $destination = $upload_dir . $new_filename;
-                        
+
                         if (move_uploaded_file($file_tmp, $destination)) {
                             $evidence_image = 'uploads/reports/' . $new_filename;
                         } else {
@@ -207,7 +197,7 @@ try {
                         }
                     }
                 }
-                
+
                 // If no error with file upload, proceed with report submission
                 if (empty($error_message)) {
                     // Insert report into database - DRIVER REPORTING PASSENGER
@@ -222,7 +212,7 @@ try {
                             'pending', NOW(), NOW()
                         )
                     ");
-                    
+
                     $stmt->bindParam(':reporter_id', $_SESSION['user_id']);
                     $stmt->bindParam(':reported_passenger_id', $reported_passenger_id);
                     $stmt->bindParam(':report_type', $report_type);
@@ -230,10 +220,10 @@ try {
                     $stmt->bindParam(':report_description', $report_description);
                     $stmt->bindParam(':evidence_image', $evidence_image);
                     $stmt->bindParam(':ride_id', $ride_id);
-                    
+
                     if ($stmt->execute()) {
                         $report_id = $conn->lastInsertId();
-                        
+
                         // Record the action
                         $stmt = $conn->prepare("
                             INSERT INTO report_actions (report_id, admin_id, action_type, action_details, created_at)
@@ -241,7 +231,7 @@ try {
                         ");
                         $stmt->bindParam(':report_id', $report_id);
                         $stmt->execute();
-                        
+
                         // Create driver notification
                         $notification_message = "Your report #{$report_id} against a passenger has been submitted successfully. Our team will review it shortly.";
                         $stmt = $conn->prepare("
@@ -251,7 +241,7 @@ try {
                         $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                         $stmt->bindParam(':message', $notification_message);
                         $stmt->execute();
-                        
+
                         // Create admin notification
                         $admin_message = "A new driver report (#{$report_id}) has been submitted against a passenger";
                         $stmt = $conn->prepare("
@@ -260,12 +250,12 @@ try {
                         ");
                         $stmt->bindParam(':message', $admin_message);
                         $stmt->execute();
-                        
+
                         $success_message = "Driver report submitted successfully! Our admin team will review it within 24-48 hours.";
-                        
+
                         // Clear form data
                         $_POST = [];
-                        
+
                         // Refresh reports list
                         $stmt = $conn->prepare("
                             SELECT ur.*, 
@@ -286,18 +276,18 @@ try {
                         $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                         $stmt->execute();
                         $user_reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                        
+
                     } else {
                         $error_message = "Failed to submit driver report. Please try again.";
                     }
                 }
-                
+
             } catch (PDOException $e) {
                 $error_message = "Database error: " . $e->getMessage();
             }
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -375,14 +365,14 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             --element-radius: 12px;
             --transition: all 0.3s ease;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -390,7 +380,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* Sidebar Styles - UPDATED to match map.php */
         .sidebar {
             width: var(--sidebar-width);
@@ -405,31 +395,31 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             display: flex;
             flex-direction: column;
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -445,13 +435,13 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .avatar-image {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .avatar-initials {
             width: 100%;
             height: 100%;
@@ -463,36 +453,36 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 2rem;
             font-weight: bold;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
         }
-        
+
         .nav-main {
             flex: 1;
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -503,31 +493,31 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
         }
-        
+
         /* Status indicators - ADDED to match map.php */
         .status-indicator {
             display: inline-block;
@@ -536,15 +526,15 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             border-radius: 50%;
             margin-right: 5px;
         }
-        
+
         .status-online {
             background-color: #28a745;
         }
-        
+
         .status-offline {
             background-color: #dc3545;
         }
-        
+
         .driver-status {
             display: flex;
             align-items: center;
@@ -552,7 +542,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 0.9rem;
             color: white;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -560,7 +550,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             padding: 30px;
             transition: var(--transition);
         }
-        
+
         /* Rest of the CSS remains exactly the same */
         /* Notification Button */
         .notification-btn {
@@ -580,12 +570,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -601,7 +591,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel */
         .notification-panel {
             position: absolute;
@@ -618,11 +608,11 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -632,18 +622,18 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -658,18 +648,18 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -679,15 +669,15 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -697,7 +687,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -707,41 +697,41 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -749,23 +739,23 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--danger) 0%, #a71d2a 100%);
@@ -777,7 +767,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -788,7 +778,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -799,7 +789,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -808,7 +798,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         /* Report Form Styles */
         .report-card {
             background: white;
@@ -819,13 +809,13 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             transition: var(--transition);
             border-left: 4px solid var(--danger);
         }
-        
+
         .report-section {
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         .report-section h3 {
             font-weight: 600;
             margin-bottom: 20px;
@@ -834,28 +824,28 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             display: flex;
             align-items: center;
         }
-        
+
         .report-section h3 i {
             margin-right: 10px;
             color: var(--danger);
         }
-        
+
         .form-group {
             margin-bottom: 20px;
         }
-        
+
         .form-label {
             font-weight: 600;
             margin-bottom: 8px;
             display: block;
             color: var(--dark);
         }
-        
+
         .form-label.required::after {
             content: " *";
             color: var(--danger);
         }
-        
+
         .form-control {
             width: 100%;
             padding: 12px 15px;
@@ -864,13 +854,13 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 1rem;
             transition: var(--transition);
         }
-        
+
         .form-control:focus {
             border-color: var(--primary);
             outline: none;
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         /* Report Type Selection */
         .report-types-grid {
             display: grid;
@@ -878,7 +868,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             gap: 15px;
             margin-top: 15px;
         }
-        
+
         .report-type-item {
             border: 2px solid var(--gray);
             border-radius: var(--element-radius);
@@ -890,18 +880,18 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             flex-direction: column;
             align-items: center;
         }
-        
+
         .report-type-item:hover {
             border-color: var(--primary);
             transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
         }
-        
+
         .report-type-item.selected {
             border-color: var(--danger);
             background-color: var(--danger-light);
         }
-        
+
         .report-type-icon {
             width: 50px;
             height: 50px;
@@ -914,11 +904,11 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 1.5rem;
             margin-bottom: 10px;
         }
-        
+
         .report-type-item.selected .report-type-icon {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         /* Passenger Selection */
         .passenger-info-card {
             background-color: #f8f9fa;
@@ -927,13 +917,13 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             margin-bottom: 20px;
             border-left: 4px solid var(--primary);
         }
-        
+
         .passenger-header {
             display: flex;
             align-items: center;
             margin-bottom: 15px;
         }
-        
+
         .passenger-avatar {
             width: 50px;
             height: 50px;
@@ -947,12 +937,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             margin-right: 15px;
             font-size: 1.2rem;
         }
-        
+
         /* Recent Rides */
         .recent-rides {
             margin-top: 20px;
         }
-        
+
         .recent-ride-item {
             border: 1px solid var(--gray);
             border-radius: var(--element-radius);
@@ -961,17 +951,17 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             cursor: pointer;
             transition: var(--transition);
         }
-        
+
         .recent-ride-item:hover {
             border-color: var(--primary);
             background-color: #f8f9fa;
         }
-        
+
         .recent-ride-item.selected {
             border-color: var(--danger);
             background-color: var(--danger-light);
         }
-        
+
         /* File Upload */
         .file-upload-area {
             border: 2px dashed var(--gray);
@@ -982,12 +972,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             transition: var(--transition);
             margin-bottom: 10px;
         }
-        
+
         .file-upload-area:hover {
             border-color: var(--primary);
             background-color: #f8f9fa;
         }
-        
+
         /* My Reports Section */
         .my-reports-container {
             background: white;
@@ -997,7 +987,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             margin-top: 30px;
             border-left: 4px solid var(--primary);
         }
-        
+
         .reports-header {
             display: flex;
             justify-content: space-between;
@@ -1006,7 +996,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             padding-bottom: 15px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         .reports-header h3 {
             font-weight: 600;
             color: var(--dark);
@@ -1015,16 +1005,16 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .reports-header h3 i {
             color: var(--primary);
         }
-        
+
         .reports-table {
             width: 100%;
             border-collapse: collapse;
         }
-        
+
         .reports-table th {
             background-color: #f8f9fa;
             padding: 12px 15px;
@@ -1033,19 +1023,19 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             color: var(--dark);
             border-bottom: 2px solid var(--gray);
         }
-        
+
         .reports-table td {
             padding: 15px;
             border-bottom: 1px solid var(--gray);
             vertical-align: top;
         }
-        
+
         .report-id {
             font-weight: 600;
             color: var(--primary);
             font-family: monospace;
         }
-        
+
         .status-badge {
             padding: 5px 10px;
             border-radius: 20px;
@@ -1053,12 +1043,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-weight: 600;
             display: inline-block;
         }
-        
+
         .status-pending { background-color: rgba(245, 158, 11, 0.1); color: #f59e0b; }
         .status-under_review { background-color: rgba(59, 130, 246, 0.1); color: var(--primary); }
         .status-resolved { background-color: rgba(16, 185, 129, 0.1); color: #10b981; }
         .status-dismissed { background-color: rgba(239, 68, 68, 0.1); color: #ef4444; }
-        
+
         .report-type-badge {
             padding: 5px 10px;
             border-radius: 20px;
@@ -1068,12 +1058,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             background-color: rgba(139, 92, 246, 0.1);
             color: #8b5cf6;
         }
-        
+
         .report-actions {
             display: flex;
             gap: 8px;
         }
-        
+
         .btn-view {
             padding: 6px 12px;
             background-color: rgba(59, 130, 246, 0.1);
@@ -1088,12 +1078,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             align-items: center;
             gap: 5px;
         }
-        
+
         .btn-view:hover {
             background-color: var(--primary);
             color: white;
         }
-        
+
         /* Modal Styles */
         .modal {
             display: none;
@@ -1106,12 +1096,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             background-color: rgba(0, 0, 0, 0.5);
             animation: fadeIn 0.3s;
         }
-        
+
         @keyframes fadeIn {
             from { opacity: 0; }
             to { opacity: 1; }
         }
-        
+
         .modal-content {
             background-color: white;
             margin: 5% auto;
@@ -1123,12 +1113,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
             animation: slideIn 0.3s;
         }
-        
+
         @keyframes slideIn {
             from { transform: translateY(-50px); opacity: 0; }
             to { transform: translateY(0); opacity: 1; }
         }
-        
+
         .modal-header {
             padding: 25px 30px;
             border-bottom: 1px solid #e2e8f0;
@@ -1139,12 +1129,12 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             color: white;
             border-radius: 16px 16px 0 0;
         }
-        
+
         .modal-header h2 {
             font-size: 24px;
             font-weight: 600;
         }
-        
+
         .close-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -1159,28 +1149,28 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             font-size: 20px;
             transition: all 0.3s;
         }
-        
+
         .close-btn:hover {
             background: rgba(255, 255, 255, 0.3);
         }
-        
+
         .modal-body {
             padding: 30px;
         }
-        
+
         .report-details-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
             gap: 25px;
             margin-bottom: 30px;
         }
-        
+
         .detail-card {
             background: #f8fafc;
             border-radius: 12px;
             padding: 20px;
         }
-        
+
         .detail-card h4 {
             color: var(--dark);
             margin-bottom: 15px;
@@ -1189,23 +1179,23 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .detail-card h4 i {
             color: var(--primary);
         }
-        
+
         .detail-item {
             margin-bottom: 12px;
             display: flex;
             justify-content: space-between;
         }
-        
+
         .detail-label {
             font-weight: 600;
             color: var(--gray);
             font-size: 14px;
         }
-        
+
         .detail-value {
             font-weight: 500;
             color: var(--dark);
@@ -1213,26 +1203,26 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             text-align: right;
             max-width: 200px;
         }
-        
+
         .report-description {
             background: #f8fafc;
             border-radius: 12px;
             padding: 20px;
             margin-bottom: 25px;
         }
-        
+
         .report-description h4 {
             color: var(--dark);
             margin-bottom: 15px;
             font-size: 16px;
         }
-        
+
         .report-description p {
             color: var(--gray);
             line-height: 1.6;
             white-space: pre-line;
         }
-        
+
         .admin-response {
             background: rgba(16, 185, 129, 0.05);
             border-left: 4px solid #10b981;
@@ -1240,7 +1230,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             padding: 20px;
             margin-bottom: 25px;
         }
-        
+
         .admin-response h4 {
             color: var(--dark);
             margin-bottom: 15px;
@@ -1249,11 +1239,11 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .admin-response h4 i {
             color: #10b981;
         }
-        
+
         .evidence-image {
             max-width: 100%;
             max-height: 300px;
@@ -1261,41 +1251,41 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             margin-top: 10px;
             border: 1px solid #e2e8f0;
         }
-        
+
         /* No Data Message */
         .no-data {
             text-align: center;
             padding: 40px 20px;
             color: var(--gray);
         }
-        
+
         .no-data i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Responsive - Updated to match map.php */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1310,52 +1300,52 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
                 transition: var(--transition);
             }
-            
+
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-            
+
             .report-types-grid {
                 grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .report-types-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .reports-table {
                 display: block;
                 overflow-x: auto;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1370,7 +1360,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             <h2>GoRide</h2>
             <p>Driver Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver_info['profile_picture'])): ?>
@@ -1389,7 +1379,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 <?php echo $online_status ? 'Online' : 'Offline'; ?>
             </div>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1418,9 +1408,9 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1431,7 +1421,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; <?php echo date('Y'); ?></p>
             </div>
@@ -1443,7 +1433,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
         <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1451,7 +1441,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1469,7 +1459,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1500,7 +1490,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1532,18 +1522,18 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="#myReports" class="view-all-btn">View Driver Reports</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1><i class="fas fa-flag"></i> Driver: Report a Passenger</h1>
             <p>As a driver, help us maintain a safe and professional community by reporting any concerning passenger behavior</p>
         </div>
-        
+
         <!-- Success/Error Messages -->
         <?php if (!empty($success_message)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1551,21 +1541,21 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error_message)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error_message; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <!-- Driver Report Form -->
         <form method="POST" action="" enctype="multipart/form-data" id="reportForm">
             <div class="report-card">
                 <!-- Section 1: Passenger Information -->
                 <div class="report-section">
                     <h3><i class="fas fa-user"></i> 1. Select Passenger to Report</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Passenger</label>
                         <select class="form-control" name="reported_passenger_id" id="passengerSelect" required>
@@ -1577,7 +1567,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    
+
                     <!-- Selected Passenger Info -->
                     <div id="passengerInfoContainer" style="display: none;">
                         <div class="passenger-info-card">
@@ -1592,7 +1582,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                             </div>
                         </div>
                     </div>
-                    
+
                     <!-- Recent Passengers -->
                     <?php if (!empty($recent_rides)): ?>
                         <div class="recent-rides">
@@ -1611,11 +1601,11 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         </div>
                     <?php endif; ?>
                 </div>
-                
+
                 <!-- Section 2: Report Type -->
                 <div class="report-section">
                     <h3><i class="fas fa-exclamation-circle"></i> 2. Select Driver Report Type</h3>
-                    
+
                     <div class="report-types-grid">
                         <?php
                         $report_types = [
@@ -1626,7 +1616,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                             'no_show' => ['icon' => 'fas fa-user-times', 'title' => 'Passenger No-Show', 'desc' => 'Passenger didn\'t show up for ride'],
                             'other' => ['icon' => 'fas fa-ellipsis-h', 'title' => 'Other', 'desc' => 'Any other issue not listed above']
                         ];
-                        
+
                         foreach ($report_types as $key => $type):
                         ?>
                             <div class="report-type-item" data-type="<?php echo $key; ?>">
@@ -1640,22 +1630,22 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         <?php endforeach; ?>
                     </div>
                 </div>
-                
+
                 <!-- Section 3: Report Details -->
                 <div class="report-section">
                     <h3><i class="fas fa-file-alt"></i> 3. Provide Driver Report Details</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Driver Report Title</label>
                         <input type="text" class="form-control" name="report_title" placeholder="Brief summary of the passenger issue" value="<?php echo isset($_POST['report_title']) ? htmlspecialchars($_POST['report_title']) : ''; ?>" required>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Driver Detailed Description</label>
                         <textarea class="form-control" name="report_description" placeholder="As a driver, please provide as much detail as possible about the passenger incident" required><?php echo isset($_POST['report_description']) ? htmlspecialchars($_POST['report_description']) : ''; ?></textarea>
                         <small class="text-muted">Minimum 20 characters. Be specific and factual about the passenger behavior.</small>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Attach Evidence (Optional)</label>
                         <div class="file-upload-area" id="fileUploadArea">
@@ -1681,16 +1671,16 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         </div>
                     </div>
                 </div>
-                
+
                 <!-- Section 4: Submission -->
                 <div class="report-section">
                     <h3><i class="fas fa-paper-plane"></i> 4. Submit Driver Report</h3>
-                    
+
                     <div class="alert alert-info">
                         <i class="fas fa-info-circle me-2"></i>
                         <strong>Driver Report Notice:</strong> Please ensure all information is accurate and truthful. False reports may result in driver account suspension.
                     </div>
-                    
+
                     <div class="d-flex gap-3">
                         <button type="submit" name="submit_report" class="btn btn-danger">
                             <i class="fas fa-paper-plane me-2"></i> Submit Driver Report
@@ -1702,14 +1692,14 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 </div>
             </div>
         </form>
-        
+
         <!-- Driver Reports Section -->
         <div class="my-reports-container" id="myReports">
             <div class="reports-header">
                 <h3><i class="fas fa-history"></i> My Driver Reports</h3>
                 <span class="badge bg-primary"><?php echo count($user_reports); ?> driver reports</span>
             </div>
-            
+
             <?php if (count($user_reports) > 0): ?>
                 <div class="table-responsive">
                     <table class="reports-table">
@@ -1830,7 +1820,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1839,10 +1829,10 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     }
                 }
             });
-            
+
             // Passenger data for JavaScript
             const passengers = <?php echo json_encode($passengers); ?>;
-            
+
             // Update passenger info when selected
             $('#passengerSelect').on('change', function() {
                 const passengerId = $(this).val();
@@ -1852,7 +1842,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         $('#passengerInfoContainer').show();
                         $('#selectedPassengerName').text(passenger.fname + ' ' + passenger.lname);
                         $('#selectedPassengerDetails').text('Phone: ' + (passenger.phone || 'N/A') + ' • Rating: ' + (passenger.rating ? passenger.rating.toFixed(1) : 'N/A'));
-                        
+
                         // Update avatar initials
                         const initials = getInitials(passenger.fname, passenger.lname);
                         $('#selectedPassengerAvatar').html('<span>' + initials + '</span>');
@@ -1861,38 +1851,38 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     $('#passengerInfoContainer').hide();
                 }
             });
-            
+
             // Trigger change event if passenger is already selected
             <?php if (isset($_POST['reported_passenger_id'])): ?>
                 $('#passengerSelect').trigger('change');
             <?php endif; ?>
-            
+
             // Report type selection
             $('.report-type-item').on('click', function() {
                 $('.report-type-item').removeClass('selected');
                 $(this).addClass('selected');
                 $(this).find('input[type="radio"]').prop('checked', true);
             });
-            
+
             // Trigger click if report type is already selected
             <?php if (isset($_POST['report_type'])): ?>
                 $('.report-type-item[data-type="<?php echo $_POST['report_type']; ?>"]').trigger('click');
             <?php endif; ?>
-            
+
             // Recent passenger selection
             $('.recent-ride-item').on('click', function() {
                 $('.recent-ride-item').removeClass('selected');
                 $(this).addClass('selected');
-                
+
                 const passengerId = $(this).data('passenger-id');
                 $('#passengerSelect').val(passengerId).trigger('change');
             });
-            
+
             // File upload
             $('#fileUploadArea, #fileUploadArea button').on('click', function() {
                 $('#evidenceFile').click();
             });
-            
+
             $('#evidenceFile').on('change', function() {
                 const file = this.files[0];
                 if (file) {
@@ -1901,32 +1891,32 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     $('#fileUploadArea').hide();
                 }
             });
-            
+
             $('#removeFile').on('click', function() {
                 $('#evidenceFile').val('');
                 $('#filePreview').hide();
                 $('#fileUploadArea').show();
             });
-            
+
             // Driver Form validation
             $('#reportForm').on('submit', function(e) {
                 const passengerId = $('#passengerSelect').val();
                 const reportType = $('input[name="report_type"]:checked').val();
                 const title = $('input[name="report_title"]').val();
                 const description = $('textarea[name="report_description"]').val();
-                
+
                 if (!passengerId || !reportType || !title || !description) {
                     e.preventDefault();
                     alert('As a driver, please complete all required fields before submitting.');
                     return false;
                 }
-                
+
                 if (description.length < 20) {
                     e.preventDefault();
                     alert('As a driver, please provide a more detailed description (minimum 20 characters).');
                     return false;
                 }
-                
+
                 // Check file size if file is selected
                 const fileInput = $('#evidenceFile')[0];
                 if (fileInput.files.length > 0) {
@@ -1937,10 +1927,10 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         return false;
                     }
                 }
-                
+
                 return true;
             });
-            
+
             // Reset driver form
             $('#resetForm').on('click', function() {
                 if (confirm('Are you sure you want to reset the driver report form?')) {
@@ -1952,7 +1942,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     $('#fileUploadArea').show();
                 }
             });
-            
+
             // Helper function to get initials
             function getInitials(fname, lname) {
                 let initials = '';
@@ -1961,7 +1951,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 return initials || 'P';
             }
         });
-        
+
         // Notification Panel Toggle
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
@@ -1987,10 +1977,10 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
         function viewReportDetails(reportId) {
             const modal = document.getElementById('reportModal');
             const modalBody = document.getElementById('modalBody');
-            
+
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading driver report details...</div>';
             modal.style.display = 'block';
-            
+
             fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => {
                     if (!response.ok) {
@@ -2003,7 +1993,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         modalBody.innerHTML = `<div class="alert alert-danger">Driver Report Error: ${data.error}</div>`;
                         return;
                     }
-                    
+
                     displayDriverReportDetails(data);
                 })
                 .catch(error => {
@@ -2014,7 +2004,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
 
         function displayDriverReportDetails(data) {
             const modalBody = document.getElementById('modalBody');
-            
+
             const formatDate = (dateString) => {
                 if (!dateString) return 'N/A';
                 const date = new Date(dateString);
@@ -2026,7 +2016,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     minute: '2-digit'
                 });
             };
-            
+
             const getReportTypeLabel = (type) => {
                 const labels = {
                     'inappropriate_behavior': 'Inappropriate Behavior',
@@ -2039,7 +2029,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                 };
                 return labels[type] || type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ');
             };
-            
+
             modalBody.innerHTML = `
                 <div class="report-details-grid">
                     <div class="detail-card">
@@ -2053,7 +2043,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                             <span class="detail-value">${data.reported_passenger_phone || 'N/A'}</span>
                         </div>
                     </div>
-                    
+
                     <div class="detail-card">
                         <h4><i class="fas fa-info-circle"></i> Driver Report Details</h4>
                         <div class="detail-item">
@@ -2076,19 +2066,19 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                         ` : ''}
                     </div>
                 </div>
-                
+
                 <div class="report-description">
                     <h4>Driver Report Description</h4>
                     <p>${data.report_description ? data.report_description.replace(/\n/g, '<br>') : 'No driver description provided.'}</p>
                 </div>
-                
+
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Driver Evidence</h4>
                     <img src="../${data.evidence_image}" alt="Driver Evidence" class="evidence-image" onclick="window.open('../${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
-                
+
                 ${data.admin_response ? `
                 <div class="admin-response">
                     <h4><i class="fas fa-comment-dots"></i> Admin Response to Driver Report</h4>
@@ -2096,7 +2086,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
                     ${data.resolved_at ? `<p><small><strong>Admin Response Date:</strong> ${formatDate(data.resolved_at)} ${data.admin_fname ? `by Admin ${data.admin_fname} ${data.admin_lname}` : ''}</small></p>` : ''}
                 </div>
                 ` : ''}
-                
+
                 ${data.actions && data.actions.length > 0 ? `
                 <div class="report-description">
                     <h4>Driver Report Status History</h4>
@@ -2115,7 +2105,7 @@ if (!empty($driver_info['fname']) || !empty($driver_info['lname'])) {
         function closeReportModal() {
             document.getElementById('reportModal').style.display = 'none';
         }
-        
+
         // Close modal when clicking outside
         window.onclick = function(event) {
             const modal = document.getElementById('reportModal');

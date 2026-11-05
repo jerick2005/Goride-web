@@ -1,32 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
+$pdo = db();
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Notification System
@@ -50,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: settings.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -58,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: settings.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
@@ -75,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $lname = $_POST['lname'];
         $email = $_POST['email'];
         $phone = $_POST['phone'];
-        
+
         $stmt = $pdo->prepare("UPDATE admins SET fname = ?, lname = ?, email = ?, phone = ? WHERE admin_id = ?");
         if ($stmt->execute([$fname, $lname, $email, $phone, $_SESSION['admin_id']])) {
             $_SESSION['admin_name'] = $fname . ' ' . $lname;
@@ -84,18 +60,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_message = "Failed to update profile.";
         }
     }
-    
+
     if (isset($_POST['change_password'])) {
         // Change password
         $current_password = $_POST['current_password'];
         $new_password = $_POST['new_password'];
         $confirm_password = $_POST['confirm_password'];
-        
+
         // Verify current password
         $stmt = $pdo->prepare("SELECT password FROM admins WHERE admin_id = ?");
         $stmt->execute([$_SESSION['admin_id']]);
         $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         if (password_verify($current_password, $admin_data['password'])) {
             if ($new_password === $confirm_password) {
                 $hashed_password = password_hash($new_password, PASSWORD_DEFAULT);
@@ -112,24 +88,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_message = "Current password is incorrect.";
         }
     }
-    
+
     if (isset($_POST['update_system_settings'])) {
         // Update system settings
         $system_name = $_POST['system_name'];
         $system_email = $_POST['system_email'];
         $fare_per_km = $_POST['fare_per_km'];
         $max_radius = $_POST['max_radius'];
-        
+
         // For demonstration - in real implementation, you'd store these in a settings table
         $success_message = "System settings updated successfully!";
     }
-    
+
     if (isset($_POST['update_notifications'])) {
         // Update notification preferences
         $email_notifications = isset($_POST['email_notifications']) ? 1 : 0;
         $sms_notifications = isset($_POST['sms_notifications']) ? 1 : 0;
         $push_notifications = isset($_POST['push_notifications']) ? 1 : 0;
-        
+
         $success_message = "Notification preferences updated successfully!";
     }
 }
@@ -723,7 +699,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
             .form-row {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -734,28 +710,28 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .settings-card {
                 padding: 20px;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -771,7 +747,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -792,7 +768,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -808,7 +784,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -817,7 +793,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -835,7 +811,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -866,7 +842,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -898,27 +874,27 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Messages -->
             <?php if (isset($success_message)): ?>
                 <div class="alert alert-success">
                     <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <?php if (isset($error_message)): ?>
                 <div class="alert alert-error">
                     <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <div class="settings-container">
                 <!-- Profile Settings -->
                 <div class="settings-card">
@@ -931,7 +907,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                             <p>Update your personal information</p>
                         </div>
                     </div>
-                    
+
                     <form method="POST">
                         <div class="form-row">
                             <div class="form-group">
@@ -945,7 +921,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                        value="<?php echo htmlspecialchars($admin_data['lname']); ?>" required>
                             </div>
                         </div>
-                        
+
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="email">Email Address</label>
@@ -958,13 +934,13 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                        value="<?php echo htmlspecialchars($admin_data['phone'] ?? ''); ?>">
                             </div>
                         </div>
-                        
+
                         <button type="submit" name="update_profile" class="btn btn-primary">
                             <i class="fas fa-save"></i> Update Profile
                         </button>
                     </form>
                 </div>
-                
+
                 <!-- Password Change -->
                 <div class="settings-card">
                     <div class="settings-header">
@@ -976,13 +952,13 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                             <p>Update your login password</p>
                         </div>
                     </div>
-                    
+
                     <form method="POST">
                         <div class="form-group">
                             <label for="current_password">Current Password</label>
                             <input type="password" id="current_password" name="current_password" class="form-control" required>
                         </div>
-                        
+
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="new_password">New Password</label>
@@ -993,13 +969,13 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                 <input type="password" id="confirm_password" name="confirm_password" class="form-control" required>
                             </div>
                         </div>
-                        
+
                         <button type="submit" name="change_password" class="btn btn-primary">
                             <i class="fas fa-key"></i> Change Password
                         </button>
                     </form>
                 </div>
-                
+
                 <!-- System Settings -->
                 <div class="settings-card">
                     <div class="settings-header">
@@ -1011,7 +987,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                             <p>Configure application settings</p>
                         </div>
                     </div>
-                    
+
                     <form method="POST">
                         <div class="form-row">
                             <div class="form-group">
@@ -1025,7 +1001,7 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                        value="support@goride.com" required>
                             </div>
                         </div>
-                        
+
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="fare_per_km">Base Fare per Kilometer (₱)</label>
@@ -1038,13 +1014,13 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                                        value="10" min="1" required>
                             </div>
                         </div>
-                        
+
                         <button type="submit" name="update_system_settings" class="btn btn-primary">
                             <i class="fas fa-save"></i> Save System Settings
                         </button>
                     </form>
                 </div>
-                
+
                 <!-- Notification Settings -->
                 <div class="settings-card">
                     <div class="settings-header">
@@ -1056,31 +1032,31 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                             <p>Manage how you receive notifications</p>
                         </div>
                     </div>
-                    
+
                     <form method="POST">
                         <div class="form-group">
                             <div class="checkbox-group">
                                 <input type="checkbox" id="email_notifications" name="email_notifications" value="1" checked>
                                 <label for="email_notifications">Email Notifications</label>
                             </div>
-                            
+
                             <div class="checkbox-group">
                                 <input type="checkbox" id="sms_notifications" name="sms_notifications" value="1">
                                 <label for="sms_notifications">SMS Notifications</label>
                             </div>
-                            
+
                             <div class="checkbox-group">
                                 <input type="checkbox" id="push_notifications" name="push_notifications" value="1" checked>
                                 <label for="push_notifications">Push Notifications</label>
                             </div>
                         </div>
-                        
+
                         <button type="submit" name="update_notifications" class="btn btn-primary">
                             <i class="fas fa-save"></i> Save Preferences
                         </button>
                     </form>
                 </div>
-                
+
                 <!-- Danger Zone -->
                 <div class="settings-card danger-zone">
                     <div class="settings-header">
@@ -1092,18 +1068,18 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                             <p>Irreversible and destructive actions</p>
                         </div>
                     </div>
-                    
+
                     <div class="form-group">
                         <p style="margin-bottom: 15px; color: var(--danger);">
                             <i class="fas fa-exclamation-circle"></i> 
                             These actions are permanent and cannot be undone. Please proceed with caution.
                         </p>
-                        
+
                         <div style="display: flex; gap: 15px; flex-wrap: wrap;">
                             <button type="button" class="btn btn-danger" onclick="clearAllData()">
                                 <i class="fas fa-trash"></i> Clear All Data
                             </button>
-                            
+
                             <button type="button" class="btn btn-danger" onclick="resetSystem()">
                                 <i class="fas fa-redo"></i> Reset System
                             </button>
@@ -1157,13 +1133,13 @@ $admin_data = $stmt->fetch(PDO::FETCH_ASSOC);
                 passwordForm.addEventListener('submit', function(e) {
                     const newPassword = document.getElementById('new_password').value;
                     const confirmPassword = document.getElementById('confirm_password').value;
-                    
+
                     if (newPassword !== confirmPassword) {
                         e.preventDefault();
                         alert('New passwords do not match!');
                         return false;
                     }
-                    
+
                     if (newPassword.length < 6) {
                         e.preventDefault();
                         alert('Password must be at least 6 characters long!');

@@ -1,40 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
-// Function to require admin login
-function requireAdminLogin() {
-    if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-        header("Location: index.php");
-        exit();
-    }
-}
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
+$pdo = db();
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Get dashboard statistics
@@ -132,10 +100,10 @@ $scheduled_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_ride_status'])) {
     $booking_id = $_POST['booking_id'];
     $new_status = $_POST['status'];
-    
+
     $stmt = $pdo->prepare("UPDATE ride_bookings SET booking_status = ? WHERE booking_id = ?");
     $stmt->execute([$new_status, $booking_id]);
-    
+
     // Redirect to avoid form resubmission
     header("Location: dashboard.php");
     exit();
@@ -162,7 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: dashboard.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -170,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: dashboard.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
@@ -211,7 +179,7 @@ if ($notification_count == 0) {
             'type' => 'danger'
         ]
     ];
-    
+
     foreach ($sample_notifications as $notification) {
         $stmt = $pdo->prepare("
             INSERT INTO admin_notifications (title, message, type, is_read, created_at) 
@@ -223,11 +191,11 @@ if ($notification_count == 0) {
             $notification['type']
         ]);
     }
-    
+
     // Refresh notifications after creating samples
     $stmt = $pdo->query("SELECT COUNT(*) as count FROM admin_notifications WHERE is_read = 0");
     $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
-    
+
     $stmt = $pdo->query("
         SELECT * FROM admin_notifications 
         ORDER BY created_at DESC 
@@ -853,11 +821,11 @@ if ($notification_count == 0) {
             .stats-container {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             .charts-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -868,32 +836,32 @@ if ($notification_count == 0) {
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .stats-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .charts-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -909,7 +877,7 @@ if ($notification_count == 0) {
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item active">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -930,7 +898,7 @@ if ($notification_count == 0) {
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -946,7 +914,7 @@ if ($notification_count == 0) {
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -955,7 +923,7 @@ if ($notification_count == 0) {
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -973,7 +941,7 @@ if ($notification_count == 0) {
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -1004,7 +972,7 @@ if ($notification_count == 0) {
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -1036,14 +1004,14 @@ if ($notification_count == 0) {
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1055,7 +1023,7 @@ if ($notification_count == 0) {
                         <p>Total Users</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon drivers">
                         <i class="fas fa-id-card"></i>
@@ -1065,7 +1033,7 @@ if ($notification_count == 0) {
                         <p>Total Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon rides">
                         <i class="fas fa-road"></i>
@@ -1075,7 +1043,7 @@ if ($notification_count == 0) {
                         <p>Total Rides</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon revenue">
                         <i class="fas fa-money-bill-wave"></i>
@@ -1086,7 +1054,7 @@ if ($notification_count == 0) {
                     </div>
                 </div>
             </div>
-            
+
             <!-- Scheduled Rides Section -->
             <div class="scheduled-rides-section">
                 <div class="section-header">
@@ -1097,7 +1065,7 @@ if ($notification_count == 0) {
                         </button>
                     </div>
                 </div>
-                
+
                 <div class="table-container">
                     <?php if (count($scheduled_rides) > 0): ?>
                         <table class="rides-table">
@@ -1153,7 +1121,7 @@ if ($notification_count == 0) {
                     <?php endif; ?>
                 </div>
             </div>
-            
+
             <!-- Charts Section -->
             <div class="charts-container">
                 <!-- User Distribution Chart -->
@@ -1165,7 +1133,7 @@ if ($notification_count == 0) {
                         <canvas id="userDistributionChart"></canvas>
                     </div>
                 </div>
-                
+
                 <!-- Monthly Revenue Chart -->
                 <div class="chart-card">
                     <div class="chart-header">
@@ -1175,7 +1143,7 @@ if ($notification_count == 0) {
                         <canvas id="revenueChart"></canvas>
                     </div>
                 </div>
-                
+
                 <!-- Ride Status Distribution -->
                 <div class="chart-card">
                     <div class="chart-header">
@@ -1185,7 +1153,7 @@ if ($notification_count == 0) {
                         <canvas id="rideStatusChart"></canvas>
                     </div>
                 </div>
-                
+
                 <!-- Platform Statistics -->
                 <div class="chart-card">
                     <div class="chart-header">

@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $passenger_info = [];
@@ -19,19 +9,19 @@ $unread_notifications_count = 0;
 $recent_notifications = [];
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get passenger information
     $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$passenger_info) {
         throw new Exception("Passenger information not found.");
     }
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -42,7 +32,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -54,7 +44,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -64,7 +54,7 @@ try {
             header("Location: about.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
@@ -74,7 +64,7 @@ try {
             header("Location: about.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
@@ -83,7 +73,7 @@ try {
             exit();
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -125,7 +115,7 @@ function getInitials($fname, $lname) {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
-            
+
             /* Dark mode variables */
             --bg-dark: #0f1419;
             --bg-card-dark: #1e2328;
@@ -134,14 +124,14 @@ function getInitials($fname, $lname) {
             --text-muted-dark: #a0a4a8;
             --border-dark: #2a2f35;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -149,91 +139,91 @@ function getInitials($fname, $lname) {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* Dark Mode Styles */
         body.dark-mode {
             background-color: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .main-content {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .about-card {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .text-muted {
             color: var(--text-muted-dark) !important;
         }
-        
+
         body.dark-mode .alert-danger {
             background-color: #431318;
             color: #f87171;
             border: 1px solid #7f1d1d;
         }
-        
+
         body.dark-mode .btn-cancel {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .btn-cancel:hover {
             background-color: var(--border-dark);
         }
-        
+
         body.dark-mode .modal-content {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .modal-header {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .modal-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         body.dark-mode .sidebar {
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         body.dark-mode .about-section {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .about-section h3 {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .stat-item {
             background: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .stat-label {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .team-member {
             background: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .team-member h4 {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .team-member p {
             color: var(--text-muted-dark);
         }
-        
+
         /* Notification Button Styles (Added from report.php) */
         .notification-btn {
             position: absolute;
@@ -252,12 +242,12 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -273,7 +263,7 @@ function getInitials($fname, $lname) {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel Styles (Added from report.php) */
         .notification-panel {
             position: absolute;
@@ -290,11 +280,11 @@ function getInitials($fname, $lname) {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -304,18 +294,18 @@ function getInitials($fname, $lname) {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -330,18 +320,18 @@ function getInitials($fname, $lname) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -351,15 +341,15 @@ function getInitials($fname, $lname) {
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -369,7 +359,7 @@ function getInitials($fname, $lname) {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -379,41 +369,41 @@ function getInitials($fname, $lname) {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -421,73 +411,73 @@ function getInitials($fname, $lname) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Dark mode styles for notifications */
         body.dark-mode .notification-btn {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-badge {
             background: #dc3545;
             color: white;
         }
-        
+
         body.dark-mode .notification-panel {
             background: var(--bg-card-dark);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-header {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         body.dark-mode .notification-item {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .notification-item:hover {
             background: var(--bg-dark);
         }
-        
+
         body.dark-mode .notification-item.unread {
             background: rgba(59, 130, 246, 0.1);
         }
-        
+
         body.dark-mode .notification-title {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .notification-message {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-time {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         /* FIXED: Non-scrollable Sidebar Styles - Made consistent with other pages */
         .sidebar {
             width: var(--sidebar-width);
@@ -501,33 +491,33 @@ function getInitials($fname, $lname) {
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -543,44 +533,44 @@ function getInitials($fname, $lname) {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .user-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             flex: 1;
             display: flex;
             flex-direction: column;
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .nav-main {
             flex: 1;
             overflow-y: auto; /* Allow scrolling only in nav area if needed */
             min-height: 0; /* Important for flex scrolling */
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -591,27 +581,27 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
             flex-shrink: 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
@@ -619,7 +609,7 @@ function getInitials($fname, $lname) {
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             margin-top: auto;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -628,7 +618,7 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             min-height: 100vh;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -640,7 +630,7 @@ function getInitials($fname, $lname) {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -651,7 +641,7 @@ function getInitials($fname, $lname) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -662,7 +652,7 @@ function getInitials($fname, $lname) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -671,7 +661,7 @@ function getInitials($fname, $lname) {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -680,7 +670,7 @@ function getInitials($fname, $lname) {
             z-index: 1;
             max-width: 600px;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -691,11 +681,11 @@ function getInitials($fname, $lname) {
             font-size: 0.9rem;
             backdrop-filter: blur(4px);
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
         }
-        
+
         /* About Us Styles */
         .about-card {
             background: white;
@@ -705,23 +695,23 @@ function getInitials($fname, $lname) {
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         .about-card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         .about-section {
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         .about-section:last-child {
             margin-bottom: 0;
             padding-bottom: 0;
             border-bottom: none;
         }
-        
+
         .about-section h3 {
             font-weight: 600;
             margin-bottom: 20px;
@@ -730,19 +720,19 @@ function getInitials($fname, $lname) {
             display: flex;
             align-items: center;
         }
-        
+
         .about-section h3 i {
             margin-right: 10px;
             color: var(--primary);
         }
-        
+
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
             gap: 20px;
             margin: 25px 0;
         }
-        
+
         .stat-item {
             text-align: center;
             padding: 20px;
@@ -750,31 +740,31 @@ function getInitials($fname, $lname) {
             border-radius: var(--element-radius);
             transition: var(--transition);
         }
-        
+
         .stat-item:hover {
             transform: translateY(-3px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
         }
-        
+
         .stat-number {
             font-size: 2.5rem;
             font-weight: 700;
             color: var(--primary);
             margin-bottom: 5px;
         }
-        
+
         .stat-label {
             color: var(--text-light);
             font-weight: 500;
         }
-        
+
         .team-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
             gap: 20px;
             margin-top: 20px;
         }
-        
+
         .team-member {
             background: var(--light);
             padding: 20px;
@@ -783,12 +773,12 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
         }
-        
+
         .team-member:hover {
             transform: translateY(-5px);
             box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
         }
-        
+
         .member-avatar {
             width: 100px;
             height: 100px;
@@ -805,34 +795,34 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             overflow: hidden;
         }
-        
+
         .member-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .team-member:hover .member-avatar {
             border-color: var(--primary);
         }
-        
+
         .team-member h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: var(--dark);
         }
-        
+
         .team-member p {
             color: var(--text-light);
             margin: 0;
         }
-        
+
         .member-role {
             color: var(--primary);
             font-weight: 500;
             margin-bottom: 10px;
         }
-        
+
         .btn-logout {
             background-color: var(--primary);
             color: white;
@@ -842,30 +832,30 @@ function getInitials($fname, $lname) {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-logout:hover {
             background-color: var(--primary-dark);
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(66, 133, 244, 0.3);
         }
-        
+
         /* Modal Styles */
         .modal-content {
             border-radius: var(--card-radius);
             box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
         }
-        
+
         .modal-header {
             background-color: var(--primary);
             color: white;
             border-top-left-radius: var(--card-radius);
             border-top-right-radius: var(--card-radius);
         }
-        
+
         .modal-footer {
             border-top: 1px solid rgba(0, 0, 0, 0.1);
         }
-        
+
         .btn-cancel {
             background-color: var(--light);
             color: var(--text-dark);
@@ -875,11 +865,11 @@ function getInitials($fname, $lname) {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-cancel:hover {
             background-color: var(--gray);
         }
-        
+
         /* Alert Styles */
         .alert {
             border-radius: var(--element-radius);
@@ -887,33 +877,33 @@ function getInitials($fname, $lname) {
             padding: 15px 20px;
             margin-bottom: 20px;
         }
-        
+
         .alert-danger {
             background-color: #f8d7da;
             color: #721c24;
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -928,60 +918,60 @@ function getInitials($fname, $lname) {
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
                 transition: var(--transition);
             }
-            
+
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-            
+
             .team-grid {
                 grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
             }
-            
+
             .stats-grid {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             /* Notification panel responsive */
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header p {
                 font-size: 1rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
-            
+
             .team-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .stats-grid {
                 grid-template-columns: 1fr;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -996,7 +986,7 @@ function getInitials($fname, $lname) {
             <h2>GoRide</h2>
             <p>Passenger Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
@@ -1008,7 +998,7 @@ function getInitials($fname, $lname) {
             <h4><?php echo htmlspecialchars($passenger_info['fname'] . ' ' . $passenger_info['lname']); ?></h4>
             <p>"A journey is best measured in friends rather than miles"</p>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1037,9 +1027,9 @@ function getInitials($fname, $lname) {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1055,7 +1045,7 @@ function getInitials($fname, $lname) {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1067,7 +1057,7 @@ function getInitials($fname, $lname) {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button (Added from report.php) -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1075,7 +1065,7 @@ function getInitials($fname, $lname) {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel (Added from report.php) -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1093,7 +1083,7 @@ function getInitials($fname, $lname) {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1124,7 +1114,7 @@ function getInitials($fname, $lname) {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1156,12 +1146,12 @@ function getInitials($fname, $lname) {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="#" class="view-all-btn" onclick="return false;">View All Notifications</a>
             </div>
         </div>
-        
+
         <!-- Display error messages -->
         <?php if (!empty($error_message)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
@@ -1169,7 +1159,7 @@ function getInitials($fname, $lname) {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1>About GoRide</h1>
@@ -1178,13 +1168,13 @@ function getInitials($fname, $lname) {
                 <i class="fas fa-heart"></i> Serving communities since 2025
             </div>
         </div>
-        
+
         <div class="about-card">
             <div class="about-section">
                 <h3><i class="fas fa-history"></i> Our Story</h3>
                 <p>Founded in 2025, GoRide began as a small startup with a big vision: to transform urban transportation in Jasaan, Misamis Oriental. What started as a simple ride-sharing service has now grown into a comprehensive mobility platform serving the local community.</p>
                 <p>Our journey has been driven by a passion for innovation and a commitment to making transportation more accessible, affordable, and sustainable for everyone in our community.</p>
-                
+
                 <div class="stats-grid">
                     <div class="stat-item">
                         <div class="stat-number">500+</div>
@@ -1204,7 +1194,7 @@ function getInitials($fname, $lname) {
                     </div>
                 </div>
             </div>
-            
+
             <div class="about-section">
                 <h3><i class="fas fa-bullseye"></i> Our Mission & Vision</h3>
                 <p>At GoRide, our mission is to revolutionize the way people move around Jasaan and surrounding areas. We believe that transportation should be:</p>
@@ -1216,11 +1206,11 @@ function getInitials($fname, $lname) {
                 </ul>
                 <p><strong>Our Vision:</strong> To become the most trusted and preferred transportation service in Northern Mindanao, connecting communities and empowering local economies.</p>
             </div>
-            
+
             <div class="about-section">
                 <h3><i class="fas fa-users"></i> Meet Our Team</h3>
                 <p>Behind GoRide is a dedicated team of local professionals who understand the unique transportation needs of our community. We're proud to serve Jasaan and surrounding areas with passion and commitment.</p>
-                
+
                 <div class="team-grid">
                     <div class="team-member">
                         <div class="member-avatar">
@@ -1264,7 +1254,7 @@ function getInitials($fname, $lname) {
                     </div>
                 </div>
             </div>
-            
+
             <div class="about-section">
                 <h3><i class="fas fa-map-marker-alt"></i> Our Service Area</h3>
                 <p>We proudly serve the following locations in and around Jasaan, Misamis Oriental:</p>
@@ -1296,11 +1286,11 @@ function getInitials($fname, $lname) {
                     </div>
                 </div>
             </div>
-            
+
             <div class="about-section">
                 <h3><i class="fas fa-envelope"></i> Contact Us</h3>
                 <p>Have questions, feedback, or need support? We're here to help!</p>
-                
+
                 <div class="row">
                     <div class="col-md-6">
                         <p><strong><i class="fas fa-envelope me-2"></i>Email:</strong><br>support@goride-jasaan.com</p>
@@ -1310,9 +1300,9 @@ function getInitials($fname, $lname) {
                         <p><strong><i class="fas fa-map-marker-alt me-2"></i>Address:</strong><br>Jasaan Public Market Complex<br>Jasaan, Misamis Oriental<br>Philippines 9003</p>
                     </div>
                 </div>
-                
+
                 <p><strong><i class="fas fa-clock me-2"></i>Customer Support Hours:</strong><br>Monday - Sunday: 6:00 AM - 10:00 PM</p>
-                
+
                 <button class="btn btn-logout mt-3" onclick="alert('Contact form would open here. In a real application, this would allow you to send a message to our support team.')">
                     <i class="fas fa-paper-plane me-2"></i> Send Message
                 </button>
@@ -1347,7 +1337,7 @@ function getInitials($fname, $lname) {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1356,24 +1346,24 @@ function getInitials($fname, $lname) {
                     }
                 }
             });
-            
+
             // Auto-dismiss alerts after 5 seconds
             setTimeout(function() {
                 $('.alert').alert('close');
             }, 5000);
-            
+
             // Dark Mode Functionality
             const body = $('body');
-            
+
             // Check for saved dark mode preference
             const isDarkMode = localStorage.getItem('darkMode') === 'true';
-            
+
             // Apply dark mode if previously enabled
             if (isDarkMode) {
                 body.addClass('dark-mode');
             }
         });
-        
+
         // Notification Panel Toggle (Added from report.php)
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');

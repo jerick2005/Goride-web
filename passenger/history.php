@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $completed_rides = [];
@@ -35,9 +25,9 @@ if (isset($_SESSION['success'])) {
 $filter = isset($_GET['filter']) ? $_GET['filter'] : 'all';
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get passenger information
     $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
@@ -47,7 +37,7 @@ try {
     if (!$passenger_info) {
         throw new Exception("Passenger information not found.");
     }
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -58,7 +48,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -70,7 +60,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -80,7 +70,7 @@ try {
             header("Location: history.php?filter=$filter");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
@@ -90,7 +80,7 @@ try {
             header("Location: history.php?filter=$filter");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
@@ -99,16 +89,16 @@ try {
             exit();
         }
     }
-    
+
     // Handle cancel ride request
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_ride'])) {
         $booking_id = $_POST['booking_id'];
-        
+
         // Update ride status to cancelled
         $stmt = $conn->prepare("UPDATE ride_bookings SET booking_status = 'cancelled', cancellation_reason = 'Cancelled by passenger' WHERE booking_id = :booking_id AND passenger_id = :passenger_id");
         $stmt->bindParam(':booking_id', $booking_id);
         $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-        
+
         if ($stmt->execute()) {
             $success = "Ride cancelled successfully!";
             // Refresh the page to show updated status
@@ -118,15 +108,15 @@ try {
             $error = "Failed to cancel ride. Please try again.";
         }
     }
-    
+
     // Handle delete ride request - REMOVED THIS SECTION
-    
+
     // Handle rating submission
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_rating'])) {
         $booking_id = $_POST['booking_id'];
         $rating = $_POST['rating'];
         $feedback = $_POST['feedback'] ?? '';
-        
+
         // Validate rating
         if ($rating >= 1 && $rating <= 5) {
             // Update ride with rating and feedback
@@ -135,14 +125,14 @@ try {
             $stmt->bindParam(':feedback', $feedback);
             $stmt->bindParam(':booking_id', $booking_id);
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-            
+
             if ($stmt->execute()) {
                 // Get the driver_id for this booking
                 $stmt = $conn->prepare("SELECT driver_id FROM ride_bookings WHERE booking_id = :booking_id");
                 $stmt->bindParam(':booking_id', $booking_id);
                 $stmt->execute();
                 $ride_data = $stmt->fetch(PDO::FETCH_ASSOC);
-                
+
                 if ($ride_data && !empty($ride_data['driver_id'])) {
                     // Calculate new average rating for the driver
                     $stmt = $conn->prepare("
@@ -157,7 +147,7 @@ try {
                     $stmt->bindParam(':driver_id', $ride_data['driver_id']);
                     $stmt->execute();
                     $rating_stats = $stmt->fetch(PDO::FETCH_ASSOC);
-                    
+
                     // Update driver's average rating
                     $new_avg_rating = $rating_stats['avg_rating'] ?? 0;
                     $stmt = $conn->prepare("UPDATE drivers SET rating = :rating WHERE driver_id = :driver_id");
@@ -165,7 +155,7 @@ try {
                     $stmt->bindParam(':driver_id', $ride_data['driver_id']);
                     $stmt->execute();
                 }
-                
+
                 $success = "Thank you for your rating!";
                 header("Location: history.php?filter=$filter");
                 exit();
@@ -176,10 +166,10 @@ try {
             $error = "Please select a valid rating between 1 and 5 stars.";
         }
     }
-    
+
     // Get all rides for passenger
     $passenger_id = $_SESSION['user_id'];
-    
+
     // CHANGED: Auto-cancel expired scheduled rides (24 hours after booking instead of 7 days)
     $current_datetime = date('Y-m-d H:i:s');
     $stmt = $conn->prepare("
@@ -194,7 +184,7 @@ try {
     $stmt->bindParam(':passenger_id', $passenger_id);
     $stmt->bindParam(':current_datetime', $current_datetime);
     $stmt->execute();
-    
+
     // Also update scheduled rides that have passed their scheduled expiry time (15 minutes after scheduled time)
     $stmt = $conn->prepare("
         UPDATE ride_bookings 
@@ -209,7 +199,7 @@ try {
     $stmt->bindParam(':passenger_id', $passenger_id);
     $stmt->bindParam(':current_datetime', $current_datetime);
     $stmt->execute();
-    
+
     // Get all ride bookings for this passenger with proper driver information
     $stmt = $conn->prepare("
         SELECT rb.*, 
@@ -231,26 +221,26 @@ try {
     $stmt->bindParam(':passenger_id', $passenger_id);
     $stmt->execute();
     $all_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Filter rides based on status and schedule
     $completed_rides = array_filter($all_rides, function($ride) {
         return $ride['booking_status'] === 'completed';
     });
-    
+
     $pending_rides = array_filter($all_rides, function($ride) {
         return in_array($ride['booking_status'], ['pending', 'accepted', 'driver_arrived', 'in_progress']) && $ride['is_scheduled'] == 0;
     });
-    
+
     $scheduled_rides = array_filter($all_rides, function($ride) {
         return $ride['is_scheduled'] == 1 && 
                in_array($ride['booking_status'], ['pending', 'accepted']) &&
                strtotime($ride['scheduled_time']) > time();
     });
-    
+
     $cancelled_rides = array_filter($all_rides, function($ride) {
         return $ride['booking_status'] === 'cancelled';
     });
-    
+
     // Get passenger stats
     $total_rides_stmt = $conn->prepare("
         SELECT COUNT(*) as total_rides 
@@ -260,7 +250,7 @@ try {
     $total_rides_stmt->bindParam(':passenger_id', $passenger_id);
     $total_rides_stmt->execute();
     $total_rides = $total_rides_stmt->fetch(PDO::FETCH_ASSOC)['total_rides'];
-    
+
     $total_spent_stmt = $conn->prepare("
         SELECT SUM(fare_amount) as total_spent 
         FROM ride_bookings 
@@ -269,7 +259,7 @@ try {
     $total_spent_stmt->bindParam(':passenger_id', $passenger_id);
     $total_spent_stmt->execute();
     $total_spent = $total_spent_stmt->fetch(PDO::FETCH_ASSOC)['total_spent'] ?? 0;
-    
+
 } catch (PDOException $e) {
     $error = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -290,7 +280,7 @@ function getStatusBadgeClass($status, $is_scheduled = 0, $scheduled_time = null)
     if ($is_scheduled && $scheduled_time && strtotime($scheduled_time) > time()) {
         return 'status-scheduled';
     }
-    
+
     switch ($status) {
         case 'pending': return 'status-pending';
         case 'accepted': return 'status-accepted';
@@ -307,7 +297,7 @@ function getStatusText($status, $is_scheduled = 0, $scheduled_time = null) {
     if ($is_scheduled && $scheduled_time && strtotime($scheduled_time) > time()) {
         return 'Scheduled';
     }
-    
+
     switch ($status) {
         case 'pending': return 'Pending';
         case 'accepted': return 'Accepted';
@@ -363,9 +353,9 @@ function calculateAutoCancelTime($ride) {
 
 // Update auto-cancel times for active rides that don't have one
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get active rides without auto-cancel time
     $stmt = $conn->prepare("
         SELECT booking_id, booking_time, is_scheduled, scheduled_time 
@@ -377,7 +367,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $rides_without_cancel_time = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     foreach ($rides_without_cancel_time as $ride) {
         $auto_cancel_time = calculateAutoCancelTime($ride);
         $update_stmt = $conn->prepare("
@@ -419,7 +409,7 @@ try {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
-            
+
             /* Dark mode variables */
             --bg-dark: #0f1419;
             --bg-card-dark: #1e2328;
@@ -428,14 +418,14 @@ try {
             --text-muted-dark: #a0a4a8;
             --border-dark: #2a2f35;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -443,168 +433,168 @@ try {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* Dark Mode Styles */
         body.dark-mode {
             background-color: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .main-content {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .card {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .card-header {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .stat-card {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .stat-info h3 {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .stat-info p {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .history-item {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .history-item:hover {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .ride-details h5 {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .ride-details p {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .text-muted {
             color: var(--text-muted-dark) !important;
         }
-        
+
         body.dark-mode .alert-success {
             background-color: #0d3b1e;
             color: #4ade80;
             border: 1px solid #14532d;
         }
-        
+
         body.dark-mode .alert-danger {
             background-color: #431318;
             color: #f87171;
             border: 1px solid #7f1d1d;
         }
-        
+
         body.dark-mode .btn-cancel {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .btn-cancel:hover {
             background-color: var(--border-dark);
         }
-        
+
         body.dark-mode .modal-content {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .modal-header {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .modal-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         body.dark-mode .sidebar {
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         body.dark-mode .filter-btn {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border-color: var(--border-dark);
         }
-        
+
         body.dark-mode .filter-btn:hover,
         body.dark-mode .filter-btn.active {
             background: var(--primary);
             color: white;
             border-color: var(--primary);
         }
-        
+
         body.dark-mode .scheduled-ride {
             background-color: #2a2319;
             border-left: 4px solid var(--secondary);
         }
-        
+
         body.dark-mode .upcoming-scheduled {
             background-color: #1a2a1f;
             border-left: 4px solid #28a745;
         }
-        
+
         body.dark-mode .near-cancel {
             background-color: #2a1a1a;
             border-left: 4px solid #dc3545;
             animation: pulse 2s infinite;
         }
-        
+
         @keyframes pulse {
             0% { background-color: #2a1a1a; }
             50% { background-color: #3a1a1a; }
             100% { background-color: #2a1a1a; }
         }
-        
+
         body.dark-mode .no-rides {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .form-control {
             background-color: var(--bg-dark);
             border-color: var(--border-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .form-control:focus {
             background-color: var(--bg-dark);
             border-color: var(--primary);
             color: var(--text-dark-mode);
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         body.dark-mode .btn-outline-secondary {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border-color: var(--border-dark);
         }
-        
+
         body.dark-mode .btn-outline-secondary:hover {
             background-color: var(--border-dark);
             color: var(--text-dark-mode);
         }
-        
+
         /* UPDATED: Non-scrollable Sidebar Styles */
         .sidebar {
             width: var(--sidebar-width);
@@ -618,33 +608,33 @@ try {
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -660,44 +650,44 @@ try {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .user-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             flex: 1;
             display: flex;
             flex-direction: column;
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .nav-main {
             flex: 1;
             overflow-y: auto; /* Allow scrolling only in nav area if needed */
             min-height: 0; /* Important for flex scrolling */
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -708,27 +698,27 @@ try {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
             flex-shrink: 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
@@ -736,7 +726,7 @@ try {
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             margin-top: auto;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -745,7 +735,7 @@ try {
             transition: var(--transition);
             min-height: 100vh;
         }
-        
+
         /* Notification Button Styles (Added from report.php) */
         .notification-btn {
             position: absolute;
@@ -764,12 +754,12 @@ try {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -785,7 +775,7 @@ try {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel Styles (Added from report.php) */
         .notification-panel {
             position: absolute;
@@ -802,11 +792,11 @@ try {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -816,18 +806,18 @@ try {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -842,18 +832,18 @@ try {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -863,15 +853,15 @@ try {
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -881,7 +871,7 @@ try {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -891,41 +881,41 @@ try {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -933,73 +923,73 @@ try {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Dark mode styles for notifications */
         body.dark-mode .notification-btn {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-badge {
             background: #dc3545;
             color: white;
         }
-        
+
         body.dark-mode .notification-panel {
             background: var(--bg-card-dark);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-header {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         body.dark-mode .notification-item {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .notification-item:hover {
             background: var(--bg-dark);
         }
-        
+
         body.dark-mode .notification-item.unread {
             background: rgba(59, 130, 246, 0.1);
         }
-        
+
         body.dark-mode .notification-title {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .notification-message {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-time {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -1011,7 +1001,7 @@ try {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -1022,7 +1012,7 @@ try {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -1033,7 +1023,7 @@ try {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -1042,7 +1032,7 @@ try {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -1052,7 +1042,7 @@ try {
             max-width: 600px;
             color: white;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -1064,19 +1054,19 @@ try {
             backdrop-filter: blur(4px);
             color: white;
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
             color: white;
         }
-        
+
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
             gap: 20px;
             margin-bottom: 30px;
         }
-        
+
         .stat-card {
             background: white;
             border-radius: var(--card-radius);
@@ -1086,12 +1076,12 @@ try {
             align-items: center;
             transition: var(--transition);
         }
-        
+
         .stat-card:hover {
             transform: translateY(-5px);
             box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
         }
-        
+
         .stat-icon {
             width: 60px;
             height: 60px;
@@ -1104,19 +1094,19 @@ try {
             color: var(--primary);
             font-size: 1.5rem;
         }
-        
+
         .stat-info h3 {
             font-size: 1.8rem;
             font-weight: 700;
             margin-bottom: 5px;
             color: var(--dark);
         }
-        
+
         .stat-info p {
             color: var(--text-light);
             margin: 0;
         }
-        
+
         /* History Styles */
         .history-filters {
             display: flex;
@@ -1124,7 +1114,7 @@ try {
             margin-bottom: 20px;
             flex-wrap: wrap;
         }
-        
+
         .filter-btn {
             padding: 10px 20px;
             border: 2px solid var(--primary);
@@ -1138,16 +1128,16 @@ try {
             display: inline-flex;
             align-items: center;
         }
-        
+
         .filter-btn:hover, .filter-btn.active {
             background: var(--primary);
             color: white;
         }
-        
+
         .filter-btn.active {
             box-shadow: 0 2px 8px rgba(66, 133, 244, 0.3);
         }
-        
+
         .history-item {
             display: flex;
             justify-content: space-between;
@@ -1160,61 +1150,61 @@ try {
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
             transition: var(--transition);
         }
-        
+
         .history-item:hover {
             background-color: #f9f9f9;
             transform: translateX(5px);
         }
-        
+
         .history-item:last-child {
             border-bottom: none;
         }
-        
+
         .scheduled-ride {
             background-color: #fff9e6;
             border-left: 4px solid var(--secondary);
         }
-        
+
         .upcoming-scheduled {
             background-color: #f8fff9;
             border-left: 4px solid #28a745;
         }
-        
+
         .near-cancel {
             background-color: #fff5f5;
             border-left: 4px solid #dc3545;
             animation: pulse 2s infinite;
         }
-        
+
         @keyframes pulse {
             0% { background-color: #fff5f5; }
             50% { background-color: #ffe6e6; }
             100% { background-color: #fff5f5; }
         }
-        
+
         .ride-details h5 {
             font-weight: 600;
             margin-bottom: 5px;
             color: var(--dark);
         }
-        
+
         .ride-details p {
             color: var(--text-light);
             margin: 0;
             font-size: 0.9rem;
         }
-        
+
         .ride-price {
             font-weight: 700;
             color: var(--primary);
             font-size: 1.1rem;
         }
-        
+
         .ride-rating {
             color: var(--secondary);
             font-size: 0.9rem;
         }
-        
+
         .ride-status {
             padding: 4px 8px;
             border-radius: 12px;
@@ -1223,42 +1213,42 @@ try {
             margin-bottom: 5px;
             display: inline-block;
         }
-        
+
         .status-pending {
             background-color: #fff3cd;
             color: #856404;
         }
-        
+
         .status-accepted {
             background-color: #d1ecf1;
             color: #0c5460;
         }
-        
+
         .status-arrived {
             background-color: #d1ecf1;
             color: #0c5460;
         }
-        
+
         .status-in-progress {
             background-color: #d1ecf1;
             color: #0c5460;
         }
-        
+
         .status-completed {
             background-color: #d4edda;
             color: #155724;
         }
-        
+
         .status-cancelled {
             background-color: #f8d7da;
             color: #721c24;
         }
-        
+
         .status-scheduled {
             background-color: #e2e3e5;
             color: #383d41;
         }
-        
+
         .scheduled-badge {
             background-color: var(--secondary);
             color: white;
@@ -1268,19 +1258,19 @@ try {
             font-weight: 600;
             margin-left: 8px;
         }
-        
+
         .scheduled-time {
             color: var(--secondary);
             font-weight: 600;
             font-size: 0.9rem;
         }
-        
+
         .upcoming-time {
             color: #28a745;
             font-weight: 600;
             font-size: 0.9rem;
         }
-        
+
         .cancel-warning {
             color: #dc3545;
             font-weight: 600;
@@ -1291,7 +1281,7 @@ try {
             margin-top: 5px;
             display: inline-block;
         }
-        
+
         .card {
             border: none;
             border-radius: var(--card-radius);
@@ -1299,11 +1289,11 @@ try {
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         .card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         .card-header {
             background: white;
             border-bottom: 1px solid rgba(0, 0, 0, 0.05);
@@ -1313,11 +1303,11 @@ try {
             color: var(--dark);
             border-radius: var(--card-radius) var(--card-radius) 0 0 !important;
         }
-        
+
         .card-body {
             padding: 20px;
         }
-        
+
         /* Action Buttons */
         .btn-primary {
             background-color: var(--primary);
@@ -1328,14 +1318,14 @@ try {
             transition: var(--transition);
             font-size: 0.9rem;
         }
-        
+
         .btn-primary:hover {
             background-color: var(--primary-dark);
             border-color: var(--primary-dark);
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(66, 133, 244, 0.3);
         }
-        
+
         .btn-warning {
             background-color: #ffc107;
             border-color: #ffc107;
@@ -1346,14 +1336,14 @@ try {
             transition: var(--transition);
             font-size: 0.9rem;
         }
-        
+
         .btn-warning:hover {
             background-color: #e0a800;
             border-color: #e0a800;
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(255, 193, 7, 0.3);
         }
-        
+
         .btn-danger {
             padding: 8px 16px;
             border-radius: var(--element-radius);
@@ -1361,12 +1351,12 @@ try {
             transition: var(--transition);
             font-size: 0.9rem;
         }
-        
+
         .btn-danger:hover {
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(220, 53, 69, 0.3);
         }
-        
+
         .btn-outline-secondary {
             background-color: #6c757d;
             color: white;
@@ -1377,36 +1367,36 @@ try {
             transition: var(--transition);
             font-size: 0.9rem;
         }
-        
+
         .btn-outline-secondary:hover {
             background-color: #5a6268;
             transform: translateY(-2px);
         }
-        
+
         .action-buttons {
             display: flex;
             gap: 8px;
             margin-top: 10px;
             flex-wrap: wrap;
         }
-        
+
         /* Modal Styles */
         .modal-content {
             border-radius: var(--card-radius);
             box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
         }
-        
+
         .modal-header {
             background-color: var(--primary);
             color: white;
             border-top-left-radius: var(--card-radius);
             border-top-right-radius: var(--card-radius);
         }
-        
+
         .modal-footer {
             border-top: 1px solid rgba(0, 0, 0, 0.1);
         }
-        
+
         .btn-cancel {
             background-color: var(--light);
             color: var(--text-dark);
@@ -1416,11 +1406,11 @@ try {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-cancel:hover {
             background-color: var(--gray);
         }
-        
+
         .btn-logout {
             background-color: var(--primary);
             color: white;
@@ -1430,60 +1420,60 @@ try {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-logout:hover {
             background-color: var(--primary-dark);
         }
-        
+
         .no-rides {
             text-align: center;
             padding: 40px 20px;
             color: var(--text-light);
         }
-        
+
         .no-rides i {
             font-size: 3rem;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Star Rating Styles */
         .rating-stars {
             display: flex;
             justify-content: center;
             gap: 5px;
         }
-        
+
         .rating-star {
             transition: all 0.2s ease;
         }
-        
+
         .rating-star:hover {
             transform: scale(1.2);
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
                 padding: 15px;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1499,67 +1489,67 @@ try {
                 transition: var(--transition);
                 font-size: 0.9rem;
             }
-            
+
             .history-filters {
                 flex-direction: column;
             }
-            
+
             .filter-btn {
                 width: 100%;
             }
-            
+
             .history-item {
                 flex-direction: column;
                 align-items: flex-start;
             }
-            
+
             .ride-actions {
                 margin-top: 10px;
                 align-self: flex-end;
             }
-            
+
             .action-buttons {
                 justify-content: flex-start;
                 width: 100%;
             }
-            
+
             /* Notification panel responsive */
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header p {
                 font-size: 1rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
-            
+
             .stats-grid {
                 grid-template-columns: 1fr;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1574,7 +1564,7 @@ try {
             <h2>GoRide</h2>
             <p>Passenger Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
@@ -1586,7 +1576,7 @@ try {
             <h4><?php echo htmlspecialchars($passenger_info['fname'] . ' ' . $passenger_info['lname']); ?></h4>
             <p>"A journey is best measured in friends rather than miles"</p>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1615,9 +1605,9 @@ try {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1633,7 +1623,7 @@ try {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1645,7 +1635,7 @@ try {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button (Added from report.php) -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1653,7 +1643,7 @@ try {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel (Added from report.php) -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1671,7 +1661,7 @@ try {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1702,7 +1692,7 @@ try {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1734,12 +1724,12 @@ try {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="#" class="view-all-btn" onclick="return false;">View All Notifications</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1>Ride History</h1>
@@ -1748,7 +1738,7 @@ try {
                 <i class="fas fa-receipt"></i> <?php echo count($all_rides); ?> Total Rides
             </div>
         </div>
-        
+
         <!-- Display success/error messages -->
         <?php if (!empty($success)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1756,14 +1746,14 @@ try {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <?php echo $error; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-icon">
@@ -1802,7 +1792,7 @@ try {
                 </div>
             </div>
         </div>
-        
+
         <!-- Filter Buttons -->
         <div class="history-filters">
             <a href="history.php?filter=all" class="filter-btn <?php echo $filter === 'all' ? 'active' : ''; ?>">
@@ -1826,7 +1816,7 @@ try {
         <?php 
         $rides_to_show = [];
         $card_title = '';
-        
+
         switch ($filter) {
             case 'active':
                 $rides_to_show = $pending_rides;
@@ -1905,17 +1895,17 @@ try {
                                 <?php else: ?>
                                     <p><small>No driver information</small></p>
                                 <?php endif; ?>
-                                
+
                                 <!-- Show completion time for completed rides -->
                                 <?php if ($ride['booking_status'] === 'completed' && !empty($ride['completion_time'])): ?>
                                     <p><small>Completed: <?php echo formatDate($ride['completion_time']); ?></small></p>
                                 <?php endif; ?>
-                                
+
                                 <!-- Show cancellation reason if available -->
                                 <?php if ($ride['booking_status'] === 'cancelled' && !empty($ride['cancellation_reason'])): ?>
                                     <p><small>Reason: <?php echo htmlspecialchars($ride['cancellation_reason']); ?></small></p>
                                 <?php endif; ?>
-                                
+
                                 <!-- Show auto-cancel warning -->
                                 <?php if ($is_near_cancel): ?>
                                     <div class="cancel-warning">
@@ -1923,7 +1913,7 @@ try {
                                         This ride will be automatically cancelled in less than 1 hour
                                     </div>
                                 <?php endif; ?>
-                                
+
                                 <!-- Action Buttons -->
                                 <div class="action-buttons">
                                     <?php if (in_array($ride['booking_status'], ['pending', 'accepted', 'driver_arrived', 'in_progress']) || $is_upcoming): ?>
@@ -1935,7 +1925,7 @@ try {
                                             </button>
                                         </form>
                                     <?php endif; ?>
-                                    
+
                                     <!-- Rate Button for completed but unrated rides -->
                                     <?php if ($ride['booking_status'] === 'completed' && empty($ride['rating'])): ?>
                                         <button type="button" class="btn btn-warning btn-sm rate-btn" 
@@ -1943,9 +1933,9 @@ try {
                                             <i class="fas fa-star me-1"></i> Rate Driver
                                         </button>
                                     <?php endif; ?>
-                                    
+
                                     <!-- Delete Button - REMOVED THIS SECTION -->
-                                    
+
                                 </div>
                             </div>
                             <div>
@@ -1956,7 +1946,7 @@ try {
                                         $rating = $ride['rating'];
                                         $fullStars = floor($rating);
                                         $hasHalfStar = ($rating - $fullStars) >= 0.5;
-                                        
+
                                         for ($i = 1; $i <= 5; $i++): 
                                             if ($i <= $fullStars): ?>
                                                 <i class="fas fa-star text-warning"></i>
@@ -1967,7 +1957,7 @@ try {
                                             <?php endif;
                                         endfor; ?>
                                         <span class="ms-1">(<?php echo number_format($rating, 1); ?>)</span>
-                                        
+
                                         <!-- Show feedback if available -->
                                         <?php if (!empty($ride['feedback'])): ?>
                                             <div class="mt-1">
@@ -2029,7 +2019,7 @@ try {
                     </div>
                     <div class="modal-body">
                         <input type="hidden" name="booking_id" id="rating_booking_id">
-                        
+
                         <div class="text-center mb-4">
                             <h6>How was your ride experience?</h6>
                             <div class="rating-stars mb-3">
@@ -2040,7 +2030,7 @@ try {
                             <input type="hidden" name="rating" id="selected_rating" required>
                             <small class="text-muted" id="rating-text">Tap to rate</small>
                         </div>
-                        
+
                         <div class="mb-3">
                             <label for="feedback" class="form-label">How was your experience?</label>
                             <div class="d-flex flex-wrap gap-2 mt-2">
@@ -2083,7 +2073,7 @@ try {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Add hover effect to history items
             $('.history-item').hover(function() {
                 $(this).css('transform', 'translateY(-3px)');
@@ -2092,7 +2082,7 @@ try {
                 $(this).css('transform', 'translateY(0)');
                 $(this).css('box-shadow', '0 2px 8px rgba(0, 0, 0, 0.05)');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -2101,7 +2091,7 @@ try {
                     }
                 }
             });
-            
+
             // Auto-refresh for active and scheduled rides
             function autoRefreshActiveRides() {
                 const currentFilter = '<?php echo $filter; ?>';
@@ -2110,35 +2100,35 @@ try {
                     location.reload();
                 }
             }
-            
+
             // Auto-refresh every 30 seconds for active/scheduled rides
             setInterval(autoRefreshActiveRides, 30000);
-            
+
             // Confirm actions
             $('form').on('submit', function(e) {
                 const action = $(this).find('button[type="submit"]').attr('name');
                 let message = '';
-                
+
                 switch (action) {
                     case 'cancel_ride':
                         message = 'Are you sure you want to cancel this ride?';
                         break;
                     // REMOVED: delete_ride case
                 }
-                
+
                 if (message && !confirm(message)) {
                     e.preventDefault();
                 }
             });
-            
+
             // Star rating functionality
             let currentRating = 0;
-            
+
             $('.rating-star').on('click', function() {
                 const rating = $(this).data('rating');
                 currentRating = rating;
                 $('#selected_rating').val(rating);
-                
+
                 // Update star display
                 $('.rating-star').each(function() {
                     const starRating = $(this).data('rating');
@@ -2150,7 +2140,7 @@ try {
                         $(this).removeClass('fas').addClass('far'); // Outline star
                     }
                 });
-                
+
                 // Update rating text
                 const ratingTexts = {
                     1: 'Poor',
@@ -2161,21 +2151,21 @@ try {
                 };
                 $('#rating-text').text(ratingTexts[rating] || 'Tap to rate');
             });
-            
+
             // Feedback button functionality
             $('.feedback-btn').on('click', function() {
                 // Remove active class from all buttons
                 $('.feedback-btn').removeClass('btn-primary').addClass('btn-outline-primary');
-                
+
                 // Add active class to clicked button
                 $(this).removeClass('btn-outline-primary').addClass('btn-primary');
-                
+
                 // Set the feedback value
                 const feedback = $(this).data('feedback');
                 $('#selected_feedback').val(feedback);
                 $('#feedback-preview').text(feedback);
             });
-            
+
             // Validate rating form
             $('#ratingForm').on('submit', function(e) {
                 if (currentRating === 0) {
@@ -2184,38 +2174,38 @@ try {
                     return false;
                 }
             });
-            
+
             // Dark Mode Functionality
             const body = $('body');
-            
+
             // Check for saved dark mode preference
             const isDarkMode = localStorage.getItem('darkMode') === 'true';
-            
+
             // Apply dark mode if previously enabled
             if (isDarkMode) {
                 body.addClass('dark-mode');
             }
         });
-        
+
         // Function to open rating modal
         function openRatingModal(bookingId) {
             $('#rating_booking_id').val(bookingId);
             $('#selected_rating').val('');
             $('#selected_feedback').val('');
             currentRating = 0;
-            
+
             // Reset stars
             $('.rating-star').css('color', '#ddd');
             $('.rating-star').removeClass('fas').addClass('far');
             $('#rating-text').text('Tap to rate');
-            
+
             // Reset feedback buttons
             $('.feedback-btn').removeClass('btn-primary').addClass('btn-outline-primary');
             $('#feedback-preview').text('No feedback selected');
-            
+
             $('#ratingModal').modal('show');
         }
-        
+
         // Notification Panel Toggle (Added from report.php)
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');

@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: ../index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $success_message = '';
@@ -23,19 +13,19 @@ $user_reports = [];
 $unread_notifications_count = 0;
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get passenger information
     $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$passenger_info) {
         throw new Exception("Passenger information not found.");
     }
-    
+
     // Get all drivers (for dropdown selection)
     $stmt = $conn->prepare("
         SELECT driver_id, fname, lname, email, vehicle_type, vehicle_plate, rating 
@@ -45,7 +35,7 @@ try {
     ");
     $stmt->execute();
     $drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get recent rides for this passenger
     $stmt = $conn->prepare("
         SELECT DISTINCT rb.driver_id, d.fname, d.lname, d.vehicle_type, d.vehicle_plate, d.rating
@@ -60,7 +50,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_rides = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get user's reports with admin responses
     $stmt = $conn->prepare("
         SELECT ur.*, 
@@ -80,7 +70,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $user_reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -91,7 +81,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -103,7 +93,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -113,7 +103,7 @@ try {
             header("Location: report.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
@@ -123,7 +113,7 @@ try {
             header("Location: report.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
@@ -132,7 +122,7 @@ try {
             exit();
         }
     }
-    
+
     // Process report submission
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_report'])) {
         $reported_driver_id = $_POST['reported_driver_id'];
@@ -140,7 +130,7 @@ try {
         $report_title = $_POST['report_title'];
         $report_description = $_POST['report_description'];
         $ride_id = $_POST['ride_id'] ?? null;
-        
+
         // Validate required fields
         if (empty($reported_driver_id) || empty($report_type) || empty($report_title) || empty($report_description)) {
             $error_message = "All required fields must be completed.";
@@ -155,11 +145,11 @@ try {
                     $file_name = $file['name'];
                     $file_tmp = $file['tmp_name'];
                     $file_size = $file['size'];
-                    
+
                     // Validate file type
                     $allowed_types = ['jpg', 'jpeg', 'png', 'gif', 'pdf'];
                     $file_ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
-                    
+
                     if (!in_array($file_ext, $allowed_types)) {
                         $error_message = "Only JPG, JPEG, PNG, GIF, and PDF files are allowed.";
                     } elseif ($file_size > 5 * 1024 * 1024) { // 5MB limit
@@ -168,14 +158,14 @@ try {
                         // Generate unique filename
                         $new_filename = 'evidence_' . uniqid() . '_' . time() . '.' . $file_ext;
                         $upload_dir = '../uploads/reports/';
-                        
+
                         // Create directory if it doesn't exist
                         if (!file_exists($upload_dir)) {
                             mkdir($upload_dir, 0777, true);
                         }
-                        
+
                         $destination = $upload_dir . $new_filename;
-                        
+
                         if (move_uploaded_file($file_tmp, $destination)) {
                             $evidence_image = 'uploads/reports/' . $new_filename;
                         } else {
@@ -183,7 +173,7 @@ try {
                         }
                     }
                 }
-                
+
                 // If no error with file upload, proceed with report submission
                 if (empty($error_message)) {
                     // Insert report into database
@@ -198,7 +188,7 @@ try {
                             'pending', NOW(), NOW()
                         )
                     ");
-                    
+
                     $stmt->bindParam(':reporter_id', $_SESSION['user_id']);
                     $stmt->bindParam(':reported_driver_id', $reported_driver_id);
                     $stmt->bindParam(':report_type', $report_type);
@@ -206,10 +196,10 @@ try {
                     $stmt->bindParam(':report_description', $report_description);
                     $stmt->bindParam(':evidence_image', $evidence_image);
                     $stmt->bindParam(':ride_id', $ride_id);
-                    
+
                     if ($stmt->execute()) {
                         $report_id = $conn->lastInsertId();
-                        
+
                         // Record the action
                         $stmt = $conn->prepare("
                             INSERT INTO report_actions (report_id, admin_id, action_type, action_details, created_at)
@@ -217,7 +207,7 @@ try {
                         ");
                         $stmt->bindParam(':report_id', $report_id);
                         $stmt->execute();
-                        
+
                         // Create passenger notification - FIXED: removed related_report_id
                         $notification_message = "Your report #{$report_id} has been submitted successfully. Our team will review it shortly.";
                         $stmt = $conn->prepare("
@@ -227,7 +217,7 @@ try {
                         $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
                         $stmt->bindParam(':message', $notification_message);
                         $stmt->execute();
-                        
+
                         // Create admin notification - FIXED: removed related_report_id
                         $admin_message = "A new report (#{$report_id}) has been submitted by a passenger";
                         $stmt = $conn->prepare("
@@ -236,12 +226,12 @@ try {
                         ");
                         $stmt->bindParam(':message', $admin_message);
                         $stmt->execute();
-                        
+
                         $success_message = "Report submitted successfully! Our admin team will review it within 24-48 hours.";
-                        
+
                         // Clear form data
                         $_POST = [];
-                        
+
                         // Refresh reports list
                         $stmt = $conn->prepare("
                             SELECT ur.*, 
@@ -261,18 +251,18 @@ try {
                         $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
                         $stmt->execute();
                         $user_reports = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                        
+
                     } else {
                         $error_message = "Failed to submit report. Please try again.";
                     }
                 }
-                
+
             } catch (PDOException $e) {
                 $error_message = "Database error: " . $e->getMessage();
             }
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -342,14 +332,14 @@ function getStatusBadgeClass($status) {
             --element-radius: 12px;
             --transition: all 0.3s ease;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -357,7 +347,7 @@ function getStatusBadgeClass($status) {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* FIXED: Non-scrollable Sidebar Styles - Made consistent with dashboard.php and profile.php */
         .sidebar {
             width: var(--sidebar-width);
@@ -371,33 +361,33 @@ function getStatusBadgeClass($status) {
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -413,44 +403,44 @@ function getStatusBadgeClass($status) {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .user-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             flex: 1;
             display: flex;
             flex-direction: column;
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .nav-main {
             flex: 1;
             overflow-y: auto; /* Allow scrolling only in nav area if needed */
             min-height: 0; /* Important for flex scrolling */
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -461,27 +451,27 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
             flex-shrink: 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
@@ -489,7 +479,7 @@ function getStatusBadgeClass($status) {
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             margin-top: auto;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -498,7 +488,7 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
             min-height: 100vh;
         }
-        
+
         /* Notification Button */
         .notification-btn {
             position: absolute;
@@ -517,12 +507,12 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -538,7 +528,7 @@ function getStatusBadgeClass($status) {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel */
         .notification-panel {
             position: absolute;
@@ -555,11 +545,11 @@ function getStatusBadgeClass($status) {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -569,18 +559,18 @@ function getStatusBadgeClass($status) {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -595,18 +585,18 @@ function getStatusBadgeClass($status) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -616,15 +606,15 @@ function getStatusBadgeClass($status) {
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -634,7 +624,7 @@ function getStatusBadgeClass($status) {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -644,41 +634,41 @@ function getStatusBadgeClass($status) {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -686,23 +676,23 @@ function getStatusBadgeClass($status) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--danger) 0%, #a71d2a 100%);
@@ -714,7 +704,7 @@ function getStatusBadgeClass($status) {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -725,7 +715,7 @@ function getStatusBadgeClass($status) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -736,7 +726,7 @@ function getStatusBadgeClass($status) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -745,7 +735,7 @@ function getStatusBadgeClass($status) {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         /* Report Form Styles */
         .report-card {
             background: white;
@@ -756,13 +746,13 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
             border-left: 4px solid var(--danger);
         }
-        
+
         .report-section {
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         .report-section h3 {
             font-weight: 600;
             margin-bottom: 20px;
@@ -771,28 +761,28 @@ function getStatusBadgeClass($status) {
             display: flex;
             align-items: center;
         }
-        
+
         .report-section h3 i {
             margin-right: 10px;
             color: var(--danger);
         }
-        
+
         .form-group {
             margin-bottom: 20px;
         }
-        
+
         .form-label {
             font-weight: 600;
             margin-bottom: 8px;
             display: block;
             color: var(--dark);
         }
-        
+
         .form-label.required::after {
             content: " *";
             color: var(--danger);
         }
-        
+
         .form-control {
             width: 100%;
             padding: 12px 15px;
@@ -801,13 +791,13 @@ function getStatusBadgeClass($status) {
             font-size: 1rem;
             transition: var(--transition);
         }
-        
+
         .form-control:focus {
             border-color: var(--primary);
             outline: none;
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         /* Report Type Selection */
         .report-types-grid {
             display: grid;
@@ -815,7 +805,7 @@ function getStatusBadgeClass($status) {
             gap: 15px;
             margin-top: 15px;
         }
-        
+
         .report-type-item {
             border: 2px solid var(--gray);
             border-radius: var(--element-radius);
@@ -827,18 +817,18 @@ function getStatusBadgeClass($status) {
             flex-direction: column;
             align-items: center;
         }
-        
+
         .report-type-item:hover {
             border-color: var(--primary);
             transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
         }
-        
+
         .report-type-item.selected {
             border-color: var(--danger);
             background-color: var(--danger-light);
         }
-        
+
         .report-type-icon {
             width: 50px;
             height: 50px;
@@ -851,11 +841,11 @@ function getStatusBadgeClass($status) {
             font-size: 1.5rem;
             margin-bottom: 10px;
         }
-        
+
         .report-type-item.selected .report-type-icon {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         /* Driver Selection */
         .driver-info-card {
             background-color: #f8f9fa;
@@ -864,13 +854,13 @@ function getStatusBadgeClass($status) {
             margin-bottom: 20px;
             border-left: 4px solid var(--primary);
         }
-        
+
         .driver-header {
             display: flex;
             align-items: center;
             margin-bottom: 15px;
         }
-        
+
         .driver-avatar {
             width: 50px;
             height: 50px;
@@ -884,12 +874,12 @@ function getStatusBadgeClass($status) {
             margin-right: 15px;
             font-size: 1.2rem;
         }
-        
+
         /* Recent Rides */
         .recent-rides {
             margin-top: 20px;
         }
-        
+
         .recent-ride-item {
             border: 1px solid var(--gray);
             border-radius: var(--element-radius);
@@ -898,17 +888,17 @@ function getStatusBadgeClass($status) {
             cursor: pointer;
             transition: var(--transition);
         }
-        
+
         .recent-ride-item:hover {
             border-color: var(--primary);
             background-color: #f8f9fa;
         }
-        
+
         .recent-ride-item.selected {
             border-color: var(--danger);
             background-color: var(--danger-light);
         }
-        
+
         /* File Upload */
         .file-upload-area {
             border: 2px dashed var(--gray);
@@ -919,12 +909,12 @@ function getStatusBadgeClass($status) {
             transition: var(--transition);
             margin-bottom: 10px;
         }
-        
+
         .file-upload-area:hover {
             border-color: var(--primary);
             background-color: #f8f9fa;
         }
-        
+
         /* My Reports Section */
         .my-reports-container {
             background: white;
@@ -934,7 +924,7 @@ function getStatusBadgeClass($status) {
             margin-top: 30px;
             border-left: 4px solid var(--primary);
         }
-        
+
         .reports-header {
             display: flex;
             justify-content: space-between;
@@ -943,7 +933,7 @@ function getStatusBadgeClass($status) {
             padding-bottom: 15px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         .reports-header h3 {
             font-weight: 600;
             color: var(--dark);
@@ -952,16 +942,16 @@ function getStatusBadgeClass($status) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .reports-header h3 i {
             color: var(--primary);
         }
-        
+
         .reports-table {
             width: 100%;
             border-collapse: collapse;
         }
-        
+
         .reports-table th {
             background-color: #f8f9fa;
             padding: 12px 15px;
@@ -970,19 +960,19 @@ function getStatusBadgeClass($status) {
             color: var(--dark);
             border-bottom: 2px solid var(--gray);
         }
-        
+
         .reports-table td {
             padding: 15px;
             border-bottom: 1px solid var(--gray);
             vertical-align: top;
         }
-        
+
         .report-id {
             font-weight: 600;
             color: var(--primary);
             font-family: monospace;
         }
-        
+
         .status-badge {
             padding: 5px 10px;
             border-radius: 20px;
@@ -990,12 +980,12 @@ function getStatusBadgeClass($status) {
             font-weight: 600;
             display: inline-block;
         }
-        
+
         .status-pending { background-color: rgba(245, 158, 11, 0.1); color: #f59e0b; }
         .status-under_review { background-color: rgba(59, 130, 246, 0.1); color: var(--primary); }
         .status-resolved { background-color: rgba(16, 185, 129, 0.1); color: #10b981; }
         .status-dismissed { background-color: rgba(239, 68, 68, 0.1); color: #ef4444; }
-        
+
         .report-type-badge {
             padding: 5px 10px;
             border-radius: 20px;
@@ -1005,12 +995,12 @@ function getStatusBadgeClass($status) {
             background-color: rgba(139, 92, 246, 0.1);
             color: #8b5cf6;
         }
-        
+
         .report-actions {
             display: flex;
             gap: 8px;
         }
-        
+
         .btn-view {
             padding: 6px 12px;
             background-color: rgba(59, 130, 246, 0.1);
@@ -1025,12 +1015,12 @@ function getStatusBadgeClass($status) {
             align-items: center;
             gap: 5px;
         }
-        
+
         .btn-view:hover {
             background-color: var(--primary);
             color: white;
         }
-        
+
         /* Modal Styles */
         .modal {
             display: none;
@@ -1043,12 +1033,12 @@ function getStatusBadgeClass($status) {
             background-color: rgba(0, 0, 0, 0.5);
             animation: fadeIn 0.3s;
         }
-        
+
         @keyframes fadeIn {
             from { opacity: 0; }
             to { opacity: 1; }
         }
-        
+
         .modal-content {
             background-color: white;
             margin: 5% auto;
@@ -1060,12 +1050,12 @@ function getStatusBadgeClass($status) {
             box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
             animation: slideIn 0.3s;
         }
-        
+
         @keyframes slideIn {
             from { transform: translateY(-50px); opacity: 0; }
             to { transform: translateY(0); opacity: 1; }
         }
-        
+
         .modal-header {
             padding: 25px 30px;
             border-bottom: 1px solid #e2e8f0;
@@ -1076,12 +1066,12 @@ function getStatusBadgeClass($status) {
             color: white;
             border-radius: 16px 16px 0 0;
         }
-        
+
         .modal-header h2 {
             font-size: 24px;
             font-weight: 600;
         }
-        
+
         .close-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -1096,28 +1086,28 @@ function getStatusBadgeClass($status) {
             font-size: 20px;
             transition: all 0.3s;
         }
-        
+
         .close-btn:hover {
             background: rgba(255, 255, 255, 0.3);
         }
-        
+
         .modal-body {
             padding: 30px;
         }
-        
+
         .report-details-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
             gap: 25px;
             margin-bottom: 30px;
         }
-        
+
         .detail-card {
             background: #f8fafc;
             border-radius: 12px;
             padding: 20px;
         }
-        
+
         .detail-card h4 {
             color: var(--dark);
             margin-bottom: 15px;
@@ -1126,23 +1116,23 @@ function getStatusBadgeClass($status) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .detail-card h4 i {
             color: var(--primary);
         }
-        
+
         .detail-item {
             margin-bottom: 12px;
             display: flex;
             justify-content: space-between;
         }
-        
+
         .detail-label {
             font-weight: 600;
             color: var(--gray);
             font-size: 14px;
         }
-        
+
         .detail-value {
             font-weight: 500;
             color: var(--dark);
@@ -1150,26 +1140,26 @@ function getStatusBadgeClass($status) {
             text-align: right;
             max-width: 200px;
         }
-        
+
         .report-description {
             background: #f8fafc;
             border-radius: 12px;
             padding: 20px;
             margin-bottom: 25px;
         }
-        
+
         .report-description h4 {
             color: var(--dark);
             margin-bottom: 15px;
             font-size: 16px;
         }
-        
+
         .report-description p {
             color: var(--gray);
             line-height: 1.6;
             white-space: pre-line;
         }
-        
+
         .admin-response {
             background: rgba(16, 185, 129, 0.05);
             border-left: 4px solid #10b981;
@@ -1177,7 +1167,7 @@ function getStatusBadgeClass($status) {
             padding: 20px;
             margin-bottom: 25px;
         }
-        
+
         .admin-response h4 {
             color: var(--dark);
             margin-bottom: 15px;
@@ -1186,11 +1176,11 @@ function getStatusBadgeClass($status) {
             align-items: center;
             gap: 10px;
         }
-        
+
         .admin-response h4 i {
             color: #10b981;
         }
-        
+
         .evidence-image {
             max-width: 100%;
             max-height: 300px;
@@ -1198,39 +1188,39 @@ function getStatusBadgeClass($status) {
             margin-top: 10px;
             border: 1px solid #e2e8f0;
         }
-        
+
         /* No Data Message */
         .no-data {
             text-align: center;
             padding: 40px 20px;
             color: var(--gray);
         }
-        
+
         .no-data i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1244,30 +1234,30 @@ function getStatusBadgeClass($status) {
                 border-radius: var(--element-radius);
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .report-types-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .reports-table {
                 display: block;
                 overflow-x: auto;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1282,7 +1272,7 @@ function getStatusBadgeClass($status) {
             <h2>GoRide</h2>
             <p>Passenger Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
@@ -1294,7 +1284,7 @@ function getStatusBadgeClass($status) {
             <h4><?php echo htmlspecialchars($passenger_info['fname'] . ' ' . $passenger_info['lname']); ?></h4>
             <p>"A journey is best measured in friends rather than miles"</p>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1323,9 +1313,9 @@ function getStatusBadgeClass($status) {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1341,7 +1331,7 @@ function getStatusBadgeClass($status) {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1353,7 +1343,7 @@ function getStatusBadgeClass($status) {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1361,7 +1351,7 @@ function getStatusBadgeClass($status) {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1379,7 +1369,7 @@ function getStatusBadgeClass($status) {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1410,7 +1400,7 @@ function getStatusBadgeClass($status) {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1442,18 +1432,18 @@ function getStatusBadgeClass($status) {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="#myReports" class="view-all-btn">View All Reports</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1><i class="fas fa-flag"></i> Report a Driver</h1>
             <p>Help us maintain a safe and professional community by reporting any concerning behavior</p>
         </div>
-        
+
         <!-- Success/Error Messages -->
         <?php if (!empty($success_message)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1461,21 +1451,21 @@ function getStatusBadgeClass($status) {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error_message)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error_message; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <!-- Report Form -->
         <form method="POST" action="" enctype="multipart/form-data" id="reportForm">
             <div class="report-card">
                 <!-- Section 1: Driver Information -->
                 <div class="report-section">
                     <h3><i class="fas fa-user"></i> 1. Select Driver to Report</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Driver</label>
                         <select class="form-control" name="reported_driver_id" id="driverSelect" required>
@@ -1487,7 +1477,7 @@ function getStatusBadgeClass($status) {
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    
+
                     <!-- Selected Driver Info -->
                     <div id="driverInfoContainer" style="display: none;">
                         <div class="driver-info-card">
@@ -1502,7 +1492,7 @@ function getStatusBadgeClass($status) {
                             </div>
                         </div>
                     </div>
-                    
+
                     <!-- Recent Rides -->
                     <?php if (!empty($recent_rides)): ?>
                         <div class="recent-rides">
@@ -1521,11 +1511,11 @@ function getStatusBadgeClass($status) {
                         </div>
                     <?php endif; ?>
                 </div>
-                
+
                 <!-- Section 2: Report Type -->
                 <div class="report-section">
                     <h3><i class="fas fa-exclamation-circle"></i> 2. Select Report Type</h3>
-                    
+
                     <div class="report-types-grid">
                         <?php
                         $report_types = [
@@ -1536,7 +1526,7 @@ function getStatusBadgeClass($status) {
                             'vehicle_issue' => ['icon' => 'fas fa-car-crash', 'title' => 'Vehicle Issue', 'desc' => 'Damaged or unsuitable vehicle'],
                             'other' => ['icon' => 'fas fa-ellipsis-h', 'title' => 'Other', 'desc' => 'Any other issue not listed above']
                         ];
-                        
+
                         foreach ($report_types as $key => $type):
                         ?>
                             <div class="report-type-item" data-type="<?php echo $key; ?>">
@@ -1550,22 +1540,22 @@ function getStatusBadgeClass($status) {
                         <?php endforeach; ?>
                     </div>
                 </div>
-                
+
                 <!-- Section 3: Report Details -->
                 <div class="report-section">
                     <h3><i class="fas fa-file-alt"></i> 3. Provide Details</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Report Title</label>
                         <input type="text" class="form-control" name="report_title" placeholder="Brief summary of the issue" value="<?php echo isset($_POST['report_title']) ? htmlspecialchars($_POST['report_title']) : ''; ?>" required>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label required">Detailed Description</label>
                         <textarea class="form-control" name="report_description" placeholder="Please provide as much detail as possible about the incident" required><?php echo isset($_POST['report_description']) ? htmlspecialchars($_POST['report_description']) : ''; ?></textarea>
                         <small class="text-muted">Minimum 20 characters. Be specific and factual.</small>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Attach Evidence (Optional)</label>
                         <div class="file-upload-area" id="fileUploadArea">
@@ -1591,16 +1581,16 @@ function getStatusBadgeClass($status) {
                         </div>
                     </div>
                 </div>
-                
+
                 <!-- Section 4: Submission -->
                 <div class="report-section">
                     <h3><i class="fas fa-paper-plane"></i> 4. Submit Report</h3>
-                    
+
                     <div class="alert alert-info">
                         <i class="fas fa-info-circle me-2"></i>
                         <strong>Important:</strong> Please ensure all information is accurate and truthful. False reports may result in account suspension.
                     </div>
-                    
+
                     <div class="d-flex gap-3">
                         <button type="submit" name="submit_report" class="btn btn-danger">
                             <i class="fas fa-paper-plane me-2"></i> Submit Report
@@ -1612,14 +1602,14 @@ function getStatusBadgeClass($status) {
                 </div>
             </div>
         </form>
-        
+
         <!-- My Reports Section -->
         <div class="my-reports-container" id="myReports">
             <div class="reports-header">
                 <h3><i class="fas fa-history"></i> My Reports</h3>
                 <span class="badge bg-primary"><?php echo count($user_reports); ?> reports</span>
             </div>
-            
+
             <?php if (count($user_reports) > 0): ?>
                 <div class="table-responsive">
                     <table class="reports-table">
@@ -1740,7 +1730,7 @@ function getStatusBadgeClass($status) {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1749,10 +1739,10 @@ function getStatusBadgeClass($status) {
                     }
                 }
             });
-            
+
             // Driver data for JavaScript
             const drivers = <?php echo json_encode($drivers); ?>;
-            
+
             // Update driver info when selected
             $('#driverSelect').on('change', function() {
                 const driverId = $(this).val();
@@ -1762,7 +1752,7 @@ function getStatusBadgeClass($status) {
                         $('#driverInfoContainer').show();
                         $('#selectedDriverName').text(driver.fname + ' ' + driver.lname);
                         $('#selectedDriverDetails').text(driver.vehicle_type + ' (' + driver.vehicle_plate + ') • Rating: ' + (driver.rating ? driver.rating.toFixed(1) : 'N/A'));
-                        
+
                         // Update avatar initials
                         const initials = getInitials(driver.fname, driver.lname);
                         $('#selectedDriverAvatar').html('<span>' + initials + '</span>');
@@ -1771,38 +1761,38 @@ function getStatusBadgeClass($status) {
                     $('#driverInfoContainer').hide();
                 }
             });
-            
+
             // Trigger change event if driver is already selected
             <?php if (isset($_POST['reported_driver_id'])): ?>
                 $('#driverSelect').trigger('change');
             <?php endif; ?>
-            
+
             // Report type selection
             $('.report-type-item').on('click', function() {
                 $('.report-type-item').removeClass('selected');
                 $(this).addClass('selected');
                 $(this).find('input[type="radio"]').prop('checked', true);
             });
-            
+
             // Trigger click if report type is already selected
             <?php if (isset($_POST['report_type'])): ?>
                 $('.report-type-item[data-type="<?php echo $_POST['report_type']; ?>"]').trigger('click');
             <?php endif; ?>
-            
+
             // Recent ride selection
             $('.recent-ride-item').on('click', function() {
                 $('.recent-ride-item').removeClass('selected');
                 $(this).addClass('selected');
-                
+
                 const driverId = $(this).data('driver-id');
                 $('#driverSelect').val(driverId).trigger('change');
             });
-            
+
             // File upload
             $('#fileUploadArea, #fileUploadArea button').on('click', function() {
                 $('#evidenceFile').click();
             });
-            
+
             $('#evidenceFile').on('change', function() {
                 const file = this.files[0];
                 if (file) {
@@ -1811,35 +1801,35 @@ function getStatusBadgeClass($status) {
                     $('#fileUploadArea').hide();
                 }
             });
-            
+
             $('#removeFile').on('click', function() {
                 $('#evidenceFile').val('');
                 $('#filePreview').hide();
                 $('#fileUploadArea').show();
             });
-            
+
             // Form validation
             $('#reportForm').on('submit', function(e) {
                 const driverId = $('#driverSelect').val();
                 const reportType = $('input[name="report_type"]:checked').val();
                 const title = $('input[name="report_title"]').val();
                 const description = $('textarea[name="report_description"]').val();
-                
+
                 if (!driverId || !reportType || !title || !description) {
                     e.preventDefault();
                     alert('Please complete all required fields before submitting.');
                     return false;
                 }
-                
+
                 if (description.length < 20) {
                     e.preventDefault();
                     alert('Please provide a more detailed description (minimum 20 characters).');
                     return false;
                 }
-                
+
                 return true;
             });
-            
+
             // Reset form
             $('#resetForm').on('click', function() {
                 if (confirm('Are you sure you want to reset the form?')) {
@@ -1851,7 +1841,7 @@ function getStatusBadgeClass($status) {
                     $('#fileUploadArea').show();
                 }
             });
-            
+
             // Helper function to get initials
             function getInitials(fname, lname) {
                 let initials = '';
@@ -1860,7 +1850,7 @@ function getStatusBadgeClass($status) {
                 return initials || 'D';
             }
         });
-        
+
         // Notification Panel Toggle
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
@@ -1886,10 +1876,10 @@ function getStatusBadgeClass($status) {
         function viewReportDetails(reportId) {
             const modal = document.getElementById('reportModal');
             const modalBody = document.getElementById('modalBody');
-            
+
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report details...</div>';
             modal.style.display = 'block';
-            
+
             fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
@@ -1897,7 +1887,7 @@ function getStatusBadgeClass($status) {
                         modalBody.innerHTML = `<div class="alert alert-danger">Error: ${data.error}</div>`;
                         return;
                     }
-                    
+
                     displayReportDetails(data);
                 })
                 .catch(error => {
@@ -1908,13 +1898,13 @@ function getStatusBadgeClass($status) {
 
         function displayReportDetails(data) {
             const modalBody = document.getElementById('modalBody');
-            
+
             const formatDate = (dateString) => {
                 if (!dateString) return 'N/A';
                 const date = new Date(dateString);
                 return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
             };
-            
+
             modalBody.innerHTML = `
                 <div class="report-details-grid">
                     <div class="detail-card">
@@ -1928,7 +1918,7 @@ function getStatusBadgeClass($status) {
                             <span class="detail-value">${data.reported_driver_vehicle || 'N/A'}</span>
                         </div>
                     </div>
-                    
+
                     <div class="detail-card">
                         <h4><i class="fas fa-info-circle"></i> Report Details</h4>
                         <div class="detail-item">
@@ -1951,19 +1941,19 @@ function getStatusBadgeClass($status) {
                         ` : ''}
                     </div>
                 </div>
-                
+
                 <div class="report-description">
                     <h4>Report Description</h4>
                     <p>${data.report_description || 'No description provided.'}</p>
                 </div>
-                
+
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Evidence</h4>
                     <img src="../${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('../${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
-                
+
                 ${data.admin_response ? `
                 <div class="admin-response">
                     <h4><i class="fas fa-comment-dots"></i> Admin Response</h4>
@@ -1971,7 +1961,7 @@ function getStatusBadgeClass($status) {
                     ${data.resolved_at ? `<p><small><strong>Response Date:</strong> ${formatDate(data.resolved_at)} ${data.admin_fname ? `by ${data.admin_fname} ${data.admin_lname}` : ''}</small></p>` : ''}
                 </div>
                 ` : ''}
-                
+
                 ${data.actions && data.actions.length > 0 ? `
                 <div class="report-description">
                     <h4>Status History</h4>
@@ -1990,7 +1980,7 @@ function getStatusBadgeClass($status) {
         function closeReportModal() {
             document.getElementById('reportModal').style.display = 'none';
         }
-        
+
         // Close modal when clicking outside
         window.onclick = function(event) {
             const modal = document.getElementById('reportModal');
@@ -1998,7 +1988,7 @@ function getStatusBadgeClass($status) {
                 closeReportModal();
             }
         };
-        
+
         // Helper function for report type labels
         function getReportTypeLabel(type) {
             const labels = {

@@ -1,32 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
+$pdo = db();
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Notification System
@@ -50,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: fares.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -58,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: fares.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
@@ -73,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Update fare
         $fare_id = $_POST['fare_id'];
         $fare_amount = $_POST['fare_amount'];
-        
+
         $stmt = $pdo->prepare("UPDATE fares SET fare_amount = ? WHERE fare_id = ?");
         if ($stmt->execute([$fare_amount, $fare_id])) {
             $success_message = "Fare updated successfully!";
@@ -81,17 +57,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_message = "Failed to update fare.";
         }
     }
-    
+
     if (isset($_POST['add_fare'])) {
         // Add new fare
         $from_location = $_POST['new_from_location'];
         $to_location = $_POST['new_to_location'];
         $fare_amount = $_POST['new_fare_amount'];
-        
+
         // Check if fare already exists
         $check_stmt = $pdo->prepare("SELECT * FROM fares WHERE from_location = ? AND to_location = ?");
         $check_stmt->execute([$from_location, $to_location]);
-        
+
         if ($check_stmt->rowCount() > 0) {
             $error_message = "Fare for this route already exists!";
         } else {
@@ -103,11 +79,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
-    
+
     if (isset($_POST['delete_fare'])) {
         // Delete fare
         $fare_id = $_POST['fare_id'];
-        
+
         $stmt = $pdo->prepare("DELETE FROM fares WHERE fare_id = ?");
         if ($stmt->execute([$fare_id])) {
             $success_message = "Fare deleted successfully!";
@@ -807,19 +783,19 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             .form-row {
                 grid-template-columns: 1fr;
             }
-            
+
             .add-fare-form .form-row {
                 grid-template-columns: 1fr;
             }
-            
+
             .fare-table {
                 font-size: 12px;
             }
-            
+
             .pagination {
                 flex-wrap: wrap;
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -830,42 +806,42 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .settings-card {
                 padding: 20px;
             }
-            
+
             .fare-table {
                 display: block;
                 overflow-x: auto;
             }
-            
+
             .pagination {
                 flex-direction: column;
                 gap: 10px;
             }
-            
+
             .page-numbers {
                 order: -1;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -881,7 +857,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -902,7 +878,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -918,7 +894,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -927,7 +903,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -945,7 +921,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -976,7 +952,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -1008,27 +984,27 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Messages -->
             <?php if (isset($success_message)): ?>
                 <div class="alert alert-success">
                     <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <?php if (isset($error_message)): ?>
                 <div class="alert alert-error">
                     <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <div class="settings-container">
                 <!-- Fare Management -->
                 <div class="settings-card">
@@ -1041,7 +1017,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                             <p>Manage ride fares between locations</p>
                         </div>
                     </div>
-                    
+
                     <!-- Add New Fare Form -->
                     <div class="add-fare-form">
                         <h4 style="margin-bottom: 15px; color: var(--dark);">Add New Fare</h4>
@@ -1082,7 +1058,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                             </div>
                         </form>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="location_filter">Filter by Location</label>
                         <select id="location_filter" class="location-select">
@@ -1094,7 +1070,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    
+
                     <table class="fare-table">
                         <thead>
                             <tr>
@@ -1131,7 +1107,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                             <?php endforeach; ?>
                         </tbody>
                     </table>
-                    
+
                     <!-- Pagination -->
                     <div class="pagination">
                         <?php if ($total_pages > 1): ?>
@@ -1141,7 +1117,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                     <?php echo $current_page == 1 ? 'disabled' : ''; ?>>
                                 <i class="fas fa-chevron-left"></i> Previous
                             </button>
-                            
+
                             <!-- Page Numbers -->
                             <div class="page-numbers">
                                 <?php 
@@ -1152,7 +1128,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                         <span class="page-btn disabled">...</span>
                                     <?php endif; ?>
                                 <?php endif; ?>
-                                
+
                                 <?php 
                                 // Show pages around current page
                                 for ($i = max(1, $current_page - 2); $i <= min($total_pages, $current_page + 2); $i++): ?>
@@ -1161,7 +1137,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                         <?php echo $i; ?>
                                     </button>
                                 <?php endfor; ?>
-                                
+
                                 <?php 
                                 // Show last page
                                 if ($current_page < $total_pages - 2): ?>
@@ -1173,14 +1149,14 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                                     </button>
                                 <?php endif; ?>
                             </div>
-                            
+
                             <!-- Next Button -->
                             <button class="page-btn <?php echo $current_page == $total_pages ? 'disabled' : ''; ?>" 
                                     onclick="window.location.href='?page=<?php echo $current_page + 1; ?>'" 
                                     <?php echo $current_page == $total_pages ? 'disabled' : ''; ?>>
                                 Next <i class="fas fa-chevron-right"></i>
                             </button>
-                            
+
                             <!-- Page Info -->
                             <div class="pagination-info">
                                 Page <?php echo $current_page; ?> of <?php echo $total_pages; ?> 
@@ -1226,7 +1202,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
                 locationFilter.addEventListener('change', function() {
                     const selectedLocation = this.value;
                     const rows = document.querySelectorAll('.fare-table tbody tr');
-                    
+
                     rows.forEach(row => {
                         if (selectedLocation === '' || row.getAttribute('data-location') === selectedLocation) {
                             row.style.display = '';
@@ -1240,7 +1216,7 @@ $fares = $fares_stmt->fetchAll(PDO::FETCH_ASSOC);
             // Prevent same from and to location in new fare
             const fromLocation = document.getElementById('new_from_location');
             const toLocation = document.getElementById('new_to_location');
-            
+
             if (fromLocation && toLocation) {
                 fromLocation.addEventListener('change', validateLocations);
                 toLocation.addEventListener('change', validateLocations);

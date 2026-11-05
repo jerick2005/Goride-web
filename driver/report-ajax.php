@@ -1,34 +1,26 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
 
-// Check if user is logged in and is a driver
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
+if (!is_logged_in() || current_user_type() !== 'driver' || !isset($_SESSION['user_id'])) {
     header('Content-Type: application/json');
     echo json_encode(['error' => 'Unauthorized access']);
     exit();
 }
 
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
-
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
     // Get action parameter
     $action = $_GET['action'] ?? '';
-    
+
     if ($action === 'get_report_details') {
         $report_id = $_GET['report_id'] ?? 0;
-        
+
         if (!$report_id) {
             echo json_encode(['error' => 'Report ID is required']);
             exit();
         }
-        
+
         // Get report details - FIXED: Drivers report passengers, so reported_user_type is 'passenger'
         $stmt = $conn->prepare("
             SELECT ur.*, 
@@ -53,12 +45,12 @@ try {
         $stmt->bindParam(':driver_id', $_SESSION['user_id']);
         $stmt->execute();
         $report = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         if (!$report) {
             echo json_encode(['error' => 'Report not found or access denied']);
             exit();
         }
-        
+
         // Get report actions
         $stmt = $conn->prepare("
             SELECT ra.*, a.fname, a.lname 
@@ -70,7 +62,7 @@ try {
         $stmt->bindParam(':report_id', $report_id);
         $stmt->execute();
         $actions = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
+
         // Prepare response
         $response = [
             'report_id' => $report['report_id'],
@@ -88,13 +80,13 @@ try {
             'resolved_at' => $report['resolved_at'],
             'actions' => $actions
         ];
-        
+
         echo json_encode($response);
-        
+
     } else {
         echo json_encode(['error' => 'Invalid action']);
     }
-    
+
 } catch (PDOException $e) {
     echo json_encode(['error' => 'Database error: ' . $e->getMessage()]);
 }

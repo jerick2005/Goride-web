@@ -1,34 +1,21 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
 
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
-
-try {
-    $pdo = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    echo json_encode(['error' => 'Database connection failed']);
-    exit;
-}
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
+if (!isset($_SESSION['admin_id'], $_SESSION['admin_name'])) {
     echo json_encode(['error' => 'Unauthorized access']);
     exit;
 }
+
+$pdo = db();
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['action'] === 'get_report_details') {
     if (!isset($_GET['report_id'])) {
         echo json_encode(['error' => 'Report ID is required']);
         exit;
     }
-    
+
     $report_id = $_GET['report_id'];
-    
+
     // Get report details
     $stmt = $pdo->prepare("
         SELECT 
@@ -56,15 +43,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['act
         LEFT JOIN admins a ON ur.resolved_by = a.admin_id
         WHERE ur.report_id = ?
     ");
-    
+
     $stmt->execute([$report_id]);
     $report = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$report) {
         echo json_encode(['error' => 'Report not found']);
         exit;
     }
-    
+
     // Get report actions
     $stmt = $pdo->prepare("
         SELECT ra.*, a.fname, a.lname 
@@ -75,9 +62,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['act
     ");
     $stmt->execute([$report_id]);
     $actions = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     $report['actions'] = $actions;
-    
+
     echo json_encode($report);
     exit;
 }

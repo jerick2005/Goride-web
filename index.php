@@ -1,11 +1,6 @@
 <?php
-session_start();
+require_once __DIR__ . '/includes/bootstrap.php';
 
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Google OAuth Configuration - YOU MUST REPLACE THESE WITH YOUR ACTUAL VALUES
 $google_client_id = 'YOUR_ACTUAL_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
@@ -15,8 +10,8 @@ $google_redirect_uri = 'http://localhost/goride/index.php'; // Make sure this ma
 // Handle Google OAuth callback
 if (isset($_GET['code'])) {
     try {
-        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $conn = db();
+
 
         // Exchange authorization code for access token
         $token_url = 'https://oauth2.googleapis.com/token';
@@ -34,7 +29,7 @@ if (isset($_GET['code'])) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($token_data));
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        
+
         $token_response = curl_exec($ch);
         $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -58,7 +53,7 @@ if (isset($_GET['code'])) {
         ]);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        
+
         $user_info_response = curl_exec($ch);
         $user_info_http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -73,7 +68,7 @@ if (isset($_GET['code'])) {
             $email = $user_info['email'];
             $first_name = $user_info['given_name'] ?? '';
             $last_name = $user_info['family_name'] ?? '';
-            
+
             // Check if user exists in database
             $stmt = $conn->prepare("
                 SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
@@ -87,9 +82,9 @@ if (isset($_GET['code'])) {
             ");
             $stmt->bindParam(':email', $email);
             $stmt->execute();
-            
+
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
-            
+
             if ($user) {
                 // Check if user is restricted
                 if ($user['is_restricted']) {
@@ -102,7 +97,7 @@ if (isset($_GET['code'])) {
                     header("Location: index.php?restricted=true");
                     exit();
                 }
-                
+
                 // User exists and is not restricted, log them in
                 if ($user['user_type'] === 'admin') {
                     $_SESSION['admin_id'] = $user['id'];
@@ -127,40 +122,40 @@ if (isset($_GET['code'])) {
             } else {
                 // User doesn't exist, create new account
                 $user_type = 'passenger'; // Default to passenger for Google signups
-                
+
                 // Generate a random password for Google users
                 $random_password = bin2hex(random_bytes(8));
                 $hashed_password = password_hash($random_password, PASSWORD_DEFAULT);
-                
+
                 // Check if email already exists (double-check to avoid duplicate)
                 $check_email = $conn->prepare("SELECT passenger_id FROM passengers WHERE email = :email");
                 $check_email->bindParam(':email', $email);
                 $check_email->execute();
-                
+
                 if ($check_email->rowCount() > 0) {
                     // Email already exists, redirect to login
                     $_SESSION['error'] = "Email already registered. Please login instead.";
                     header("Location: index.php");
                     exit();
                 }
-                
+
                 // Get the next available passenger_id
                 $get_max_id = $conn->query("SELECT MAX(passenger_id) as max_id FROM passengers");
                 $max_id_result = $get_max_id->fetch(PDO::FETCH_ASSOC);
                 $next_id = ($max_id_result['max_id'] ?? 0) + 1;
-                
+
                 // Insert new passenger
                 $stmt = $conn->prepare("
                     INSERT INTO passengers (passenger_id, fname, lname, email, password) 
                     VALUES (:passenger_id, :first_name, :last_name, :email, :password)
                 ");
-                
+
                 $stmt->bindParam(':passenger_id', $next_id);
                 $stmt->bindParam(':first_name', $first_name);
                 $stmt->bindParam(':last_name', $last_name);
                 $stmt->bindParam(':email', $email);
                 $stmt->bindParam(':password', $hashed_password);
-                
+
                 if ($stmt->execute()) {
                     // Log the user in
                     $_SESSION['user_id'] = $next_id;
@@ -168,7 +163,7 @@ if (isset($_GET['code'])) {
                     $_SESSION['user_name'] = $first_name . ' ' . $last_name;
                     $_SESSION['user_type'] = 'passenger';
                     $_SESSION['google_login'] = true;
-                    
+
                     header("Location: passenger/dashboard.php");
                     exit();
                 } else {
@@ -189,14 +184,14 @@ if (isset($_GET['code'])) {
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
-        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $conn = db();
+
 
         if (isset($_POST['login_email'])) {
             // Login form submitted
             $email = $_POST['login_email'];
             $password = $_POST['login_password'];
-            
+
             // Check in all user tables
             $stmt = $conn->prepare("
                 SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email, password, is_restricted, restriction_reason, restriction_end 
@@ -210,9 +205,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $stmt->bindParam(':email', $email);
             $stmt->execute();
-            
+
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
-            
+
             if ($user && password_verify($password, $user['password'])) {
                 // Check if user is restricted
                 if ($user['is_restricted']) {
@@ -225,7 +220,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: index.php?restricted=true");
                     exit();
                 }
-                
+
                 // Set session variables based on user type
                 if ($user['user_type'] === 'admin') {
                     $_SESSION['admin_id'] = $user['id'];
@@ -259,24 +254,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $email = trim($_POST['signup_email']);
             $password = $_POST['signup_password'];
             $confirm_password = $_POST['confirm_password'] ?? '';
-            
+
             // Validate inputs
             if (empty($first_name) || empty($last_name) || empty($email) || empty($password)) {
                 throw new Exception("All fields are required.");
             }
-            
+
             if ($password !== $confirm_password) {
                 throw new Exception("Passwords do not match.");
             }
-            
+
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 throw new Exception("Invalid email format.");
             }
-            
+
             if (strlen($password) < 8) {
                 throw new Exception("Password must be at least 8 characters long.");
             }
-            
+
             // Check if email exists in any table
             $stmt = $conn->prepare("
                 SELECT email FROM passengers WHERE email = :email
@@ -287,11 +282,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $stmt->bindParam(':email', $email);
             $stmt->execute();
-            
+
             if ($stmt->rowCount() > 0) {
                 throw new Exception("Email already registered.");
             }
-            
+
             // Determine user type based on email
             if (strpos($email, '@driver.com') !== false) {
                 $user_type = 'driver';
@@ -300,20 +295,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $user_type = 'passenger';
             }
-            
+
             // Hash password
             $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-            
+
             // Start transaction
             $conn->beginTransaction();
-            
+
             try {
                 // Get next available ID for passengers
                 if ($user_type === 'passenger') {
                     $get_max_id = $conn->query("SELECT MAX(passenger_id) as max_id FROM passengers");
                     $max_id_result = $get_max_id->fetch(PDO::FETCH_ASSOC);
                     $next_id = ($max_id_result['max_id'] ?? 0) + 1;
-                    
+
                     $stmt = $conn->prepare("
                         INSERT INTO passengers (passenger_id, fname, lname, email, password) 
                         VALUES (:id, :first_name, :last_name, :email, :password)
@@ -332,27 +327,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         VALUES (:first_name, :last_name, :email, :password, 'support_admin')
                     ");
                 }
-                
+
                 $stmt->bindParam(':first_name', $first_name);
                 $stmt->bindParam(':last_name', $last_name);
                 $stmt->bindParam(':email', $email);
                 $stmt->bindParam(':password', $hashed_password);
-                
+
                 if (!$stmt->execute()) {
                     $error_info = $stmt->errorInfo();
                     throw new Exception("Database error: " . $error_info[2]);
                 }
-                
+
                 // Get the new user's ID
                 if ($user_type === 'passenger') {
                     $user_id = $next_id;
                 } else {
                     $user_id = $conn->lastInsertId();
                 }
-                
+
                 // Commit transaction
                 $conn->commit();
-                
+
                 // Log the user in automatically after signup
                 if ($user_type === 'admin') {
                     $_SESSION['admin_id'] = $user_id;
@@ -374,7 +369,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: passenger/dashboard.php");
                 }
                 exit();
-                
+
             } catch (Exception $e) {
                 // Rollback transaction on error
                 $conn->rollBack();
@@ -383,11 +378,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif (isset($_POST['reset_email'])) {
             // Forgot password form submitted
             $email = trim($_POST['reset_email']);
-            
+
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 throw new Exception("Invalid email format.");
             }
-            
+
             // Check if email exists in any table
             $stmt = $conn->prepare("
                 SELECT 'passenger' as user_type, passenger_id as id, fname, lname, email FROM passengers WHERE email = :email
@@ -398,14 +393,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $stmt->bindParam(':email', $email);
             $stmt->execute();
-            
+
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
-            
+
             if ($user) {
                 // Generate a secure token
                 $token = bin2hex(random_bytes(32));
                 $token_expiry = date('Y-m-d H:i:s', strtotime('+1 hour'));
-                
+
                 // Store token in database
                 $stmt = $conn->prepare("
                     INSERT INTO password_reset_tokens (email, token, user_type, expires_at) 
@@ -416,20 +411,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->bindParam(':user_type', $user['user_type']);
                 $stmt->bindParam(':expires_at', $token_expiry);
                 $stmt->execute();
-                
+
                 // Generate reset link
                 $reset_link = "http://" . $_SERVER['HTTP_HOST'] . dirname($_SERVER['PHP_SELF']) . "/reset_password.php?token=$token";
-                
+
                 // Store reset link in session to display in modal
                 $_SESSION['reset_data'] = [
                     'link' => $reset_link,
                     'email' => $email,
                     'name' => $user['fname'] . ' ' . $user['lname']
                 ];
-                
+
                 header("Location: index.php?reset_sent=true");
                 exit();
-                
+
             } else {
                 // Email doesn't exist, but we don't reveal this to prevent email enumeration
                 $_SESSION['generic_message'] = "If your email is registered, password reset instructions would be provided.";
@@ -980,20 +975,20 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
             margin-bottom: 20px;
             word-break: break-all;
         }
-        
+
         .reset-link-container h4 {
             color: #1a73e8;
             font-size: 16px;
             margin-bottom: 15px;
             font-weight: 600;
         }
-        
+
         .reset-link-container p {
             margin-bottom: 10px;
             color: #333;
             font-size: 14px;
         }
-        
+
         .reset-link {
             background: white;
             border: 1px solid #ddd;
@@ -1008,7 +1003,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
             overflow-x: auto;
             white-space: nowrap;
         }
-        
+
         .reset-instructions {
             font-size: 13px;
             color: #666;
@@ -1017,12 +1012,12 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
             padding-top: 15px;
             border-top: 1px solid #e2e8f0;
         }
-        
+
         .reset-instructions p {
             margin-bottom: 8px;
             color: #555;
         }
-        
+
         .copy-btn {
             background: #4285f4;
             color: white;
@@ -1116,7 +1111,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                 <div class="restriction-icon">
                     <i class="fas fa-ban"></i>
                 </div>
-                
+
                 <div class="restriction-details">
                     <h4>Your account has been temporarily restricted</h4>
                     <div class="restriction-info">
@@ -1125,7 +1120,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                         <p><strong>Account Type:</strong> <span id="restrictionAccountType">User</span></p>
                     </div>
                 </div>
-                
+
                 <div class="contact-support">
                     <h5>Need Help?</h5>
                     <p>If you believe this is a mistake or have any questions,</p>
@@ -1392,12 +1387,12 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
         function copyResetLink() {
             const resetLink = document.getElementById('resetLink').textContent;
             const copyBtn = document.getElementById('copyBtn');
-            
+
             navigator.clipboard.writeText(resetLink).then(function() {
                 // Change button to success state
                 copyBtn.textContent = 'Copied!';
                 copyBtn.classList.add('success');
-                
+
                 // Reset button after 2 seconds
                 setTimeout(function() {
                     copyBtn.textContent = 'Copy Reset Link';
@@ -1412,11 +1407,11 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                 textArea.select();
                 document.execCommand('copy');
                 document.body.removeChild(textArea);
-                
+
                 // Change button to success state
                 copyBtn.textContent = 'Copied!';
                 copyBtn.classList.add('success');
-                
+
                 // Reset button after 2 seconds
                 setTimeout(function() {
                     copyBtn.textContent = 'Copy Reset Link';
@@ -1442,7 +1437,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
             const forgotPasswordModal = document.getElementById('forgotPasswordModal');
             const restrictionModal = document.getElementById('restrictionModal');
             const resetLinkModal = document.getElementById('resetLinkModal');
-            
+
             if (event.target === forgotPasswordModal) {
                 closeForgotPasswordModal();
             }
@@ -1457,7 +1452,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
         // Check if reset_sent parameter is in URL
         window.onload = function() {
             const urlParams = new URLSearchParams(window.location.search);
-            
+
             // Check for reset link modal
             if (urlParams.get('reset_sent') === 'true') {
                 <?php if (isset($_SESSION['reset_data'])): ?>
@@ -1480,17 +1475,17 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                             </div>
                         </div>
                     `;
-                    
+
                     // Insert content into modal
                     document.getElementById('resetLinkContent').innerHTML = resetContent;
-                    
+
                     // Show the modal
                     showResetLinkModal();
-                    
+
                     <?php unset($_SESSION['reset_data']); ?>
                 <?php endif; ?>
             }
-            
+
             // Check for restriction modal
             if (urlParams.get('restricted') === 'true') {
                 <?php if (isset($_SESSION['restricted_user'])): ?>
@@ -1502,7 +1497,7 @@ $google_oauth_url = "https://accounts.google.com/o/oauth2/v2/auth?" . http_build
                     <?php unset($_SESSION['restricted_user']); ?>
                 <?php endif; ?>
             }
-            
+
             // Clear URL parameters after reading them
             if (window.history.replaceState) {
                 const cleanURL = window.location.protocol + "//" + window.location.host + window.location.pathname;

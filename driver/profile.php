@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_driver();
 
-// Check if user is logged in and is a driver
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $success_message = '';
@@ -30,22 +20,22 @@ $allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
 $max_size = 2 * 1024 * 1024; // 2MB
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get driver information
     $stmt = $conn->prepare("SELECT * FROM drivers WHERE driver_id = :driver_id");
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $driver = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$driver) {
         throw new Exception("Driver information not found.");
     }
-    
+
     // Get the current online status
     $online_status = $driver['online_status'] ?? 0;
-    
+
     // Get driver stats
     $total_rides_stmt = $conn->prepare("
         SELECT COUNT(*) as total_rides 
@@ -55,7 +45,7 @@ try {
     $total_rides_stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $total_rides_stmt->execute();
     $total_rides = $total_rides_stmt->fetch(PDO::FETCH_ASSOC)['total_rides'];
-    
+
     $total_earnings_stmt = $conn->prepare("
         SELECT SUM(fare_amount) as total_earnings 
         FROM ride_bookings 
@@ -64,7 +54,7 @@ try {
     $total_earnings_stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $total_earnings_stmt->execute();
     $total_earnings = $total_earnings_stmt->fetch(PDO::FETCH_ASSOC)['total_earnings'] ?? 0;
-    
+
     // Rating statistics query
     $rating_stats_stmt = $conn->prepare("
         SELECT 
@@ -83,7 +73,7 @@ try {
     $total_ratings = $rating_stats['total_ratings'] ?? 0;
     $total_completed_rides = $rating_stats['total_completed_rides'] ?? 0;
     $rating_percentage = $total_completed_rides > 0 ? ($total_ratings / $total_completed_rides) * 100 : 0;
-    
+
     // Create notifications table if it doesn't exist
     $conn->exec("
         CREATE TABLE IF NOT EXISTS driver_notifications (
@@ -100,7 +90,7 @@ try {
             FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
         )
     ");
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -112,7 +102,7 @@ try {
     $stmt->execute();
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
     $unread_notifications_count = $result ? $result['count'] : 0;
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -124,7 +114,7 @@ try {
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -134,7 +124,7 @@ try {
             header("Location: profile.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE id = :id AND driver_id = :driver_id");
@@ -144,7 +134,7 @@ try {
             header("Location: profile.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
@@ -153,7 +143,7 @@ try {
             exit();
         }
     }
-    
+
     // Process form submission for profile update
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Handle profile picture upload
@@ -162,7 +152,7 @@ try {
             $file_type = $file['type'];
             $file_size = $file['size'];
             $file_tmp = $file['tmp_name'];
-            
+
             // Validate file type
             if (!in_array($file_type, $allowed_types)) {
                 $error_message = "Only JPG, JPEG, PNG & GIF files are allowed.";
@@ -176,24 +166,24 @@ try {
                 $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
                 $filename = 'driver_' . $_SESSION['user_id'] . '_' . time() . '.' . $file_extension;
                 $destination = $upload_dir . $filename;
-                
+
                 // Move uploaded file
                 if (move_uploaded_file($file_tmp, $destination)) {
                     // Delete old profile picture if exists
                     if (!empty($driver['profile_picture']) && file_exists($driver['profile_picture'])) {
                         unlink($driver['profile_picture']);
                     }
-                    
+
                     // Update database with new profile picture path
                     $stmt = $conn->prepare("UPDATE drivers SET profile_picture = :profile_picture WHERE driver_id = :driver_id");
                     $stmt->bindParam(':profile_picture', $destination);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                     $stmt->execute();
-                    
+
                     // Update driver data in memory
                     $driver['profile_picture'] = $destination;
                     $success_message = "Profile picture updated successfully!";
-                    
+
                     // Create notification
                     $notification_message = "Your profile picture has been updated successfully.";
                     $stmt = $conn->prepare("
@@ -208,14 +198,14 @@ try {
                 }
             }
         }
-        
+
         // Handle license document upload
         if (isset($_FILES['license_document']) && $_FILES['license_document']['error'] === UPLOAD_ERR_OK) {
             $file = $_FILES['license_document'];
             $file_type = $file['type'];
             $file_size = $file['size'];
             $file_tmp = $file['tmp_name'];
-            
+
             // Validate file type
             if (!in_array($file_type, $allowed_types)) {
                 if (empty($error_message)) {
@@ -233,24 +223,24 @@ try {
                 $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
                 $filename = 'license_' . $_SESSION['user_id'] . '_' . time() . '.' . $file_extension;
                 $destination = $upload_dir . $filename;
-                
+
                 // Move uploaded file
                 if (move_uploaded_file($file_tmp, $destination)) {
                     // Delete old license document if exists
                     if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
                         unlink($driver['license_document']);
                     }
-                    
+
                     // Update database with new license document path
                     $stmt = $conn->prepare("UPDATE drivers SET license_document = :license_document WHERE driver_id = :driver_id");
                     $stmt->bindParam(':license_document', $destination);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                     $stmt->execute();
-                    
+
                     // Update driver data in memory
                     $driver['license_document'] = $destination;
                     $success_message = $success_message ? $success_message . " License document uploaded successfully!" : "License document uploaded successfully!";
-                    
+
                     // Create notification
                     $notification_message = "Your license document has been uploaded successfully.";
                     $stmt = $conn->prepare("
@@ -267,20 +257,20 @@ try {
                 }
             }
         }
-        
+
         // Handle remove avatar request
         if (isset($_POST['remove_avatar']) && $_POST['remove_avatar'] == '1') {
             if (!empty($driver['profile_picture']) && file_exists($driver['profile_picture'])) {
                 unlink($driver['profile_picture']);
             }
-            
+
             $stmt = $conn->prepare("UPDATE drivers SET profile_picture = NULL WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            
+
             $driver['profile_picture'] = null;
             $success_message = "Profile picture removed successfully!";
-            
+
             // Create notification
             $notification_message = "Your profile picture has been removed.";
             $stmt = $conn->prepare("
@@ -291,20 +281,20 @@ try {
             $stmt->bindParam(':message', $notification_message);
             $stmt->execute();
         }
-        
+
         // Handle remove license request
         if (isset($_POST['remove_license']) && $_POST['remove_license'] == '1') {
             if (!empty($driver['license_document']) && file_exists($driver['license_document'])) {
                 unlink($driver['license_document']);
             }
-            
+
             $stmt = $conn->prepare("UPDATE drivers SET license_document = NULL WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
             $stmt->execute();
-            
+
             $driver['license_document'] = null;
             $success_message = "License document removed successfully!";
-            
+
             // Create notification
             $notification_message = "Your license document has been removed.";
             $stmt = $conn->prepare("
@@ -315,7 +305,7 @@ try {
             $stmt->bindParam(':message', $notification_message);
             $stmt->execute();
         }
-        
+
         // Handle other profile information update (only if no error from file upload)
         if (empty($error_message) && !isset($_POST['remove_avatar']) && !isset($_POST['remove_license'])) {
             $fname = $_POST['fname'] ?? '';
@@ -325,7 +315,7 @@ try {
             $license_number = $_POST['license_number'] ?? '';
             $vehicle_type = $_POST['vehicle_type'] ?? '';
             $vehicle_plate = $_POST['vehicle_plate'] ?? '';
-            
+
             // Validate required fields
             if (empty($fname) || empty($lname) || empty($email)) {
                 $error_message = "First name, last name, and email are required fields.";
@@ -352,7 +342,7 @@ try {
                     $stmt->bindParam(':vehicle_type', $vehicle_type);
                     $stmt->bindParam(':vehicle_plate', $vehicle_plate);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
-                    
+
                     if ($stmt->execute()) {
                         // Update driver data in memory
                         $driver['fname'] = $fname;
@@ -362,11 +352,11 @@ try {
                         $driver['license_number'] = $license_number;
                         $driver['vehicle_type'] = $vehicle_type;
                         $driver['vehicle_plate'] = $vehicle_plate;
-                        
+
                         if (empty($success_message)) {
                             $success_message = "Profile updated successfully!";
                         }
-                        
+
                         // Create notification
                         $notification_message = "Your profile information has been updated successfully.";
                         $stmt = $conn->prepare("
@@ -379,14 +369,14 @@ try {
                     } else {
                         $error_message = "Error updating profile. Please try again.";
                     }
-                    
+
                 } catch (PDOException $e) {
                     $error_message = "Error updating profile: " . $e->getMessage();
                 }
             }
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -440,14 +430,14 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             --element-radius: 12px;
             --transition: all 0.3s ease;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -455,7 +445,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* Sidebar Styles - Updated to match map.php */
         .sidebar {
             width: var(--sidebar-width);
@@ -470,31 +460,31 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             display: flex;
             flex-direction: column;
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -510,13 +500,13 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .avatar-image {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .avatar-initials {
             width: 100%;
             height: 100%;
@@ -528,36 +518,36 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 2rem;
             font-weight: bold;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
         }
-        
+
         .nav-main {
             flex: 1;
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -568,31 +558,31 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
         }
-        
+
         /* Status indicators - Added to match map.php */
         .status-indicator {
             display: inline-block;
@@ -601,15 +591,15 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             border-radius: 50%;
             margin-right: 5px;
         }
-        
+
         .status-online {
             background-color: #28a745;
         }
-        
+
         .status-offline {
             background-color: #dc3545;
         }
-        
+
         .driver-status {
             display: flex;
             align-items: center;
@@ -617,7 +607,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 0.9rem;
             color: white;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -625,7 +615,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             padding: 30px;
             transition: var(--transition);
         }
-        
+
         /* Notification Button */
         .notification-btn {
             position: absolute;
@@ -644,12 +634,12 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -665,7 +655,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel */
         .notification-panel {
             position: absolute;
@@ -682,11 +672,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -696,18 +686,18 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -722,18 +712,18 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -743,15 +733,15 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -761,7 +751,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -771,41 +761,41 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -813,23 +803,23 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -841,7 +831,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -852,7 +842,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -863,7 +853,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -872,7 +862,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -882,7 +872,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             max-width: 600px;
             color: white;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -894,12 +884,12 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             backdrop-filter: blur(4px);
             color: white;
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
             color: white;
         }
-        
+
         /* Profile Styles */
         .profile-card {
             background: white;
@@ -909,17 +899,17 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         .profile-card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         .profile-header {
             display: flex;
             align-items: center;
             margin-bottom: 25px;
         }
-        
+
         .profile-avatar {
             width: 100px;
             height: 100px;
@@ -938,11 +928,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             position: relative;
             overflow: hidden;
         }
-        
+
         .profile-avatar:hover {
             transform: scale(1.05);
         }
-        
+
         .profile-avatar:hover::after {
             content: 'Change Photo';
             position: absolute;
@@ -955,24 +945,24 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 0.8rem;
             text-align: center;
         }
-        
+
         .profile-info h2 {
             font-weight: 700;
             margin-bottom: 5px;
         }
-        
+
         .profile-info p {
             color: var(--text-light);
             margin-bottom: 10px;
         }
-        
+
         .profile-stats {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 15px;
             margin-bottom: 25px;
         }
-        
+
         .stat-box {
             background: var(--light);
             padding: 15px;
@@ -980,40 +970,40 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             text-align: center;
             transition: var(--transition);
         }
-        
+
         .stat-box:hover {
             transform: translateY(-3px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
         }
-        
+
         .stat-box h3 {
             font-size: 1.8rem;
             font-weight: 700;
             margin-bottom: 5px;
             color: var(--primary);
         }
-        
+
         .stat-box p {
             color: var(--text-light);
             margin: 0;
         }
-        
+
         .stat-box small {
             font-size: 0.8rem;
             color: var(--text-light);
         }
-        
+
         .form-group {
             margin-bottom: 20px;
         }
-        
+
         .form-label {
             font-weight: 600;
             margin-bottom: 8px;
             display: block;
             color: var(--dark);
         }
-        
+
         .form-control {
             width: 100%;
             padding: 12px 15px;
@@ -1022,13 +1012,13 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-size: 1rem;
             transition: var(--transition);
         }
-        
+
         .form-control:focus {
             border-color: var(--primary);
             outline: none;
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         .btn-primary {
             background-color: var(--primary);
             border-color: var(--primary);
@@ -1040,13 +1030,13 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             cursor: pointer;
             transition: var(--transition);
         }
-        
+
         .btn-primary:hover {
             background-color: var(--primary-dark);
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(66, 133, 244, 0.3);
         }
-        
+
         .card {
             border: none;
             border-radius: var(--card-radius);
@@ -1054,11 +1044,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         .card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         .card-header {
             background: white;
             border-bottom: 1px solid rgba(0, 0, 0, 0.05);
@@ -1068,11 +1058,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             color: var(--dark);
             border-radius: var(--card-radius) var(--card-radius) 0 0 !important;
         }
-        
+
         .card-body {
             padding: 20px;
         }
-        
+
         /* Alert Styles */
         .alert {
             border-radius: var(--element-radius);
@@ -1080,24 +1070,24 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             padding: 15px 20px;
             margin-bottom: 20px;
         }
-        
+
         .alert-success {
             background-color: #d4edda;
             color: #155724;
         }
-        
+
         .alert-danger {
             background-color: #f8d7da;
             color: #721c24;
         }
-        
+
         /* Avatar Upload Styles */
         .avatar-actions {
             margin-top: 10px;
             text-align: center;
             margin-bottom: 20px;
         }
-        
+
         .btn-avatar {
             background-color: var(--primary);
             color: white;
@@ -1109,11 +1099,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             margin: 5px;
         }
-        
+
         .btn-avatar:hover {
             background-color: var(--primary-dark);
         }
-        
+
         .btn-remove-avatar {
             background-color: #e74c3c;
             color: white;
@@ -1125,32 +1115,32 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             margin: 5px;
         }
-        
+
         .btn-remove-avatar:hover {
             background-color: #c0392b;
         }
-        
+
         .avatar-upload {
             display: none;
         }
-        
+
         /* Modal Styles */
         .modal-content {
             border-radius: var(--card-radius);
             box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
         }
-        
+
         .modal-header {
             background-color: var(--primary);
             color: white;
             border-top-left-radius: var(--card-radius);
             border-top-right-radius: var(--card-radius);
         }
-        
+
         .modal-footer {
             border-top: 1px solid rgba(0, 0, 0, 0.1);
         }
-        
+
         .btn-cancel {
             background-color: var(--light);
             color: var(--text-dark);
@@ -1160,11 +1150,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-cancel:hover {
             background-color: var(--gray);
         }
-        
+
         .btn-logout {
             background-color: var(--primary);
             color: white;
@@ -1174,22 +1164,22 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-logout:hover {
             background-color: var(--primary-dark);
         }
-        
+
         /* License Document Styles */
         .license-document-section {
             margin-top: 20px;
             padding-top: 20px;
             border-top: 1px solid var(--gray);
         }
-        
+
         .license-actions {
             margin-top: 10px;
         }
-        
+
         .btn-license {
             background-color: var(--primary);
             color: white;
@@ -1201,11 +1191,11 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             margin: 5px;
         }
-        
+
         .btn-license:hover {
             background-color: var(--primary-dark);
         }
-        
+
         .btn-remove-license {
             background-color: #e74c3c;
             color: white;
@@ -1217,47 +1207,47 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             transition: var(--transition);
             margin: 5px;
         }
-        
+
         .btn-remove-license:hover {
             background-color: #c0392b;
         }
-        
+
         .license-upload {
             display: none;
         }
-        
+
         .license-document-preview {
             margin-top: 15px;
         }
-        
+
         .license-document-preview img {
             max-width: 200px;
             max-height: 150px;
             border-radius: var(--element-radius);
             box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
         }
-        
+
         /* Responsive - Updated to match map.php */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1272,62 +1262,62 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
                 transition: var(--transition);
             }
-            
+
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-            
+
             .profile-header {
                 flex-direction: column;
                 text-align: center;
             }
-            
+
             .profile-avatar {
                 margin-right: 0;
                 margin-bottom: 15px;
             }
-            
+
             .profile-stats {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             /* Notification Panel Responsive */
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .profile-stats {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header p {
                 font-size: 1rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1342,7 +1332,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             <h2>GoRide</h2>
             <p>Driver Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver['profile_picture'])): ?>
@@ -1361,7 +1351,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 <?php echo $online_status ? 'Online' : 'Offline'; ?>
             </div>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1390,9 +1380,9 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1403,7 +1393,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1415,7 +1405,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1423,7 +1413,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1441,7 +1431,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1472,7 +1462,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1504,12 +1494,12 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="report.php" class="view-all-btn">View Driver Reports</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1>Driver Profile</h1>
@@ -1518,7 +1508,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 <i class="fas fa-user"></i> Driver since <?php echo $driver_since; ?>
             </div>
         </div>
-        
+
         <div class="profile-card">
             <div class="profile-header">
                 <div class="profile-avatar" onclick="document.getElementById('avatarUpload').click()">
@@ -1536,7 +1526,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <p><i class="fas fa-phone me-2"></i> <?php echo htmlspecialchars($driver['phone'] ?? 'Not provided'); ?></p>
                 </div>
             </div>
-            
+
             <!-- Avatar Upload Form -->
             <div class="avatar-actions">
                 <form method="POST" action="" enctype="multipart/form-data" id="avatarForm">
@@ -1551,7 +1541,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <?php endif; ?>
                 </form>
             </div>
-            
+
             <!-- Success/Error Messages -->
             <?php if (!empty($success_message)): ?>
                 <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1559,14 +1549,14 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
-            
+
             <?php if (!empty($error_message)): ?>
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error_message; ?>
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
-            
+
             <!-- Profile Stats -->
             <div class="profile-stats">
                 <div class="stat-box">
@@ -1588,7 +1578,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     <small class="text-muted"><?php echo $total_ratings; ?>/<?php echo $total_completed_rides; ?> rides rated</small>
                 </div>
             </div>
-            
+
             <form method="POST" action="" enctype="multipart/form-data">
                 <div class="row">
                     <div class="col-md-6">
@@ -1603,7 +1593,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                             <input type="text" class="form-control" name="lname" value="<?php echo htmlspecialchars($driver['lname'] ?? ''); ?>" required>
                         </div>
                     </div>
-                    
+
                     <div class="col-md-6">
                         <div class="form-group">
                             <label class="form-label">Email Address</label>
@@ -1616,32 +1606,32 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                             <input type="tel" class="form-control" name="phone" value="<?php echo htmlspecialchars($driver['phone'] ?? ''); ?>">
                         </div>
                     </div>
-                    
+
                     <div class="col-md-6">
                         <div class="form-group">
                             <label class="form-label">Driver's License Number</label>
                             <input type="text" class="form-control" name="license_number" value="<?php echo htmlspecialchars($driver['license_number'] ?? ''); ?>">
-                            
+
                             <!-- License Document Upload Section -->
                             <div class="license-document-section">
                                 <label class="form-label">License Document</label>
                                 <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 10px;">
                                     Upload a clear photo of your driver's license (JPG, PNG, or GIF, max 2MB)
                                 </p>
-                                
+
                                 <div class="license-actions">
                                     <input type="file" name="license_document" id="licenseUpload" class="license-upload" accept="image/*">
                                     <button type="button" class="btn-license" onclick="document.getElementById('licenseUpload').click()">
                                         <i class="fas fa-upload me-1"></i> Upload License
                                     </button>
-                                    
+
                                     <?php if (!empty($driver['license_document'])): ?>
                                         <button type="button" class="btn-remove-license" onclick="removeLicense()">
                                             <i class="fas fa-trash me-1"></i> Remove License
                                         </button>
                                     <?php endif; ?>
                                 </div>
-                                
+
                                 <?php if (!empty($driver['license_document'])): ?>
                                     <div class="license-document-preview">
                                         <p><strong>Uploaded License:</strong></p>
@@ -1656,32 +1646,32 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                             </div>
                         </div>
                     </div>
-                    
+
                     <div class="col-md-6">
                         <div class="form-group">
                             <label class="form-label">Vehicle Type</label>
                             <input type="text" class="form-control" name="vehicle_type" value="<?php echo htmlspecialchars($driver['vehicle_type'] ?? ''); ?>">
                         </div>
                     </div>
-                    
+
                     <div class="col-md-6">
                         <div class="form-group">
                             <label class="form-label">Vehicle Plate Number</label>
                             <input type="text" class="form-control" name="vehicle_plate" value="<?php echo htmlspecialchars($driver['vehicle_plate'] ?? ''); ?>">
                         </div>
                     </div>
-                    
+
                     <div class="col-12">
                         <button type="submit" class="btn-primary">Save Changes</button>
                     </div>
                 </div>
-                
+
                 <!-- Hidden fields for remove actions -->
                 <input type="hidden" name="remove_avatar" id="removeAvatarInput" value="0">
                 <input type="hidden" name="remove_license" id="removeLicenseInput" value="0">
             </form>
         </div>
-        
+
         <div class="card">
             <div class="card-header">
                 Account Information
@@ -1744,7 +1734,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1753,19 +1743,19 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                     }
                 }
             });
-            
+
             // Auto-dismiss alerts after 5 seconds
             setTimeout(function() {
                 $('.alert').alert('close');
             }, 5000);
-            
+
             // Auto-submit form when avatar is selected
             $('#avatarUpload').on('change', function() {
                 if (this.files && this.files[0]) {
                     $('#avatarForm').submit();
                 }
             });
-            
+
             // Auto-submit form when license is selected
             $('#licenseUpload').on('change', function() {
                 if (this.files && this.files[0]) {
@@ -1774,7 +1764,7 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
                 }
             });
         });
-        
+
         // Notification Panel Toggle
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');
@@ -1795,14 +1785,14 @@ $driver_since = !empty($driver['created_at']) ? date('M Y', strtotime($driver['c
         notificationPanel.addEventListener('click', function(e) {
             e.stopPropagation();
         });
-        
+
         function removeAvatar() {
             if (confirm('Are you sure you want to remove your profile picture?')) {
                 document.getElementById('removeAvatarInput').value = '1';
                 document.forms[0].submit();
             }
         }
-        
+
         function removeLicense() {
             if (confirm('Are you sure you want to remove your license document?')) {
                 document.getElementById('removeLicenseInput').value = '1';

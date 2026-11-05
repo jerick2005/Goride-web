@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Geoapify API Key - IMPORTANT: Replace with your actual Geoapify API key
 $geoapify_api_key = 'd1ef545d68ff40658706d67d169dace9'; // Get free API key from https://www.geoapify.com/
@@ -55,16 +45,16 @@ $barangay_coords = [
 // Handle booking form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
     try {
-        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        
+        $conn = db();
+
+
         $driver_id = $_POST['driver_id'];
         $pickup_location = $_POST['pickup_location'];
         $dropoff_location = $_POST['dropoff_location'];
         $fare_amount = $_POST['fare_amount'];
         $estimated_distance = $_POST['estimated_distance'];
         $estimated_eta = $_POST['estimated_eta'];
-        
+
         // Check if passenger already has an active ride
         $stmt = $conn->prepare("
             SELECT booking_id 
@@ -75,7 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
         ");
         $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
         $stmt->execute();
-        
+
         if ($stmt->rowCount() > 0) {
             $error = "You already have an active ride. Please complete your current ride before booking a new one.";
         } else {
@@ -86,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
                 VALUES 
                 (:passenger_id, :driver_id, :pickup_location, :dropoff_location, :fare_amount, :estimated_distance, :estimated_eta, 'pending', NOW())
             ");
-            
+
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->bindParam(':driver_id', $driver_id);
             $stmt->bindParam(':pickup_location', $pickup_location);
@@ -94,18 +84,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
             $stmt->bindParam(':fare_amount', $fare_amount);
             $stmt->bindParam(':estimated_distance', $estimated_distance);
             $stmt->bindParam(':estimated_eta', $estimated_eta);
-            
+
             if ($stmt->execute()) {
                 // Create notification for driver
                 $booking_id = $conn->lastInsertId();
-                
+
                 // Get passenger name for notification
                 $stmt = $conn->prepare("SELECT fname, lname FROM passengers WHERE passenger_id = :passenger_id");
                 $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
                 $stmt->execute();
                 $passenger = $stmt->fetch(PDO::FETCH_ASSOC);
                 $passenger_name = $passenger['fname'] . ' ' . $passenger['lname'];
-                
+
                 // Insert notification for driver
                 $stmt = $conn->prepare("
                     INSERT INTO driver_notifications 
@@ -113,22 +103,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
                     VALUES 
                     (:driver_id, 'New Ride Request', :message, 'info', :booking_id, 0)
                 ");
-                
+
                 $notification_message = "New ride request from " . $passenger_name . 
                                        " from " . $pickup_location . " to " . $dropoff_location . 
                                        ". Fare: ₱" . $fare_amount;
-                
+
                 $stmt->bindParam(':driver_id', $driver_id);
                 $stmt->bindParam(':message', $notification_message);
                 $stmt->bindParam(':booking_id', $booking_id);
                 $stmt->execute();
-                
+
                 $success = "Ride booked successfully! The driver has been notified.";
             } else {
                 $error = "Failed to book ride. Please try again.";
             }
         }
-        
+
     } catch (PDOException $e) {
         $error = "Database error: " . $e->getMessage();
     }
@@ -137,13 +127,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['book_ride'])) {
 // Handle ride completion via AJAX
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'complete_ride') {
     header('Content-Type: application/json');
-    
+
     try {
-        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        
+        $conn = db();
+
+
         $booking_id = $_POST['booking_id'] ?? 0;
-        
+
         // Update ride status to completed
         $stmt = $conn->prepare("
             UPDATE ride_bookings 
@@ -152,10 +142,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
             AND passenger_id = :passenger_id
             AND booking_status IN ('accepted', 'ongoing')
         ");
-        
+
         $stmt->bindParam(':booking_id', $booking_id);
         $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-        
+
         if ($stmt->execute() && $stmt->rowCount() > 0) {
             // Update driver's availability
             $stmt = $conn->prepare("
@@ -166,7 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
             ");
             $stmt->bindParam(':booking_id', $booking_id);
             $stmt->execute();
-            
+
             echo json_encode([
                 'success' => true,
                 'message' => 'Ride completed successfully!'
@@ -177,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
                 'message' => 'No active ride found to complete.'
             ]);
         }
-        
+
     } catch (PDOException $e) {
         echo json_encode([
             'success' => false,
@@ -190,15 +180,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
 // Handle AJAX request for nearby drivers
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'get_nearby_drivers') {
     header('Content-Type: application/json');
-    
+
     try {
-        $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-        $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        
+        $conn = db();
+
+
         $user_lat = $_POST['user_lat'] ?? $jasaan_coords['lat'];
         $user_lng = $_POST['user_lng'] ?? $jasaan_coords['lng'];
         $radius = $_POST['radius'] ?? 5; // Default 5km radius
-        
+
         // Get all available drivers
         $stmt = $conn->prepare("
             SELECT d.*, v.vehicle_type, v.vehicle_plate 
@@ -210,46 +200,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
         ");
         $stmt->execute();
         $all_drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
+
         $nearby_drivers = [];
-        
+
         // Calculate distance for each driver and filter by radius
         foreach ($all_drivers as $driver) {
             // Get random barangay for driver location
             $barangays = array_keys($barangay_coords);
             $driver_location = $barangays[array_rand($barangays)];
             $driver_coords = $barangay_coords[$driver_location] ?? $jasaan_coords;
-            
+
             // Calculate distance
             $distance = calculateDistance(
                 $user_lat, $user_lng,
                 $driver_coords['lat'], $driver_coords['lng']
             );
-            
+
             // Add distance to driver data
             $driver['distance'] = round($distance, 1);
             $driver['driver_lat'] = $driver_coords['lat'];
             $driver['driver_lng'] = $driver_coords['lng'];
             $driver['driver_location'] = $driver_location;
-            
+
             // Check if driver is within radius
             if ($distance <= $radius) {
                 $nearby_drivers[] = $driver;
             }
         }
-        
+
         // Sort by distance
         usort($nearby_drivers, function($a, $b) {
             return $a['distance'] <=> $b['distance'];
         });
-        
+
         echo json_encode([
             'success' => true,
             'nearby_drivers' => $nearby_drivers,
             'total_count' => count($all_drivers),
             'nearby_count' => count($nearby_drivers)
         ]);
-        
+
     } catch (PDOException $e) {
         echo json_encode([
             'success' => false,
@@ -262,9 +252,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
 // Handle AJAX request for geocoding (address to coordinates)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'geocode_address') {
     header('Content-Type: application/json');
-    
+
     $address = $_POST['address'] ?? '';
-    
+
     if (empty($address)) {
         echo json_encode([
             'success' => false,
@@ -272,19 +262,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
         ]);
         exit();
     }
-    
+
     // Use Geoapify Geocoding API
     $geocoding_url = "https://api.geoapify.com/v1/geocode/search?text=" . urlencode($address . ", Jasaan, Philippines") . "&apiKey=" . $geoapify_api_key;
-    
+
     try {
         $response = file_get_contents($geocoding_url);
         $data = json_decode($response, true);
-        
+
         if (isset($data['features']) && count($data['features']) > 0) {
             $feature = $data['features'][0];
             $coordinates = $feature['geometry']['coordinates'];
             $properties = $feature['properties'];
-            
+
             echo json_encode([
                 'success' => true,
                 'lat' => $coordinates[1],
@@ -301,7 +291,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
                 'message' => 'No results found for this address'
             ]);
         }
-        
+
     } catch (Exception $e) {
         echo json_encode([
             'success' => false,
@@ -314,10 +304,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
 // Handle AJAX request for reverse geocoding (coordinates to address)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'reverse_geocode') {
     header('Content-Type: application/json');
-    
+
     $lat = $_POST['lat'] ?? '';
     $lng = $_POST['lng'] ?? '';
-    
+
     if (empty($lat) || empty($lng)) {
         echo json_encode([
             'success' => false,
@@ -325,18 +315,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
         ]);
         exit();
     }
-    
+
     // Use Geoapify Reverse Geocoding API
     $reverse_geocoding_url = "https://api.geoapify.com/v1/geocode/reverse?lat=" . $lat . "&lon=" . $lng . "&apiKey=" . $geoapify_api_key;
-    
+
     try {
         $response = file_get_contents($reverse_geocoding_url);
         $data = json_decode($response, true);
-        
+
         if (isset($data['features']) && count($data['features']) > 0) {
             $feature = $data['features'][0];
             $properties = $feature['properties'];
-            
+
             echo json_encode([
                 'success' => true,
                 'formatted_address' => $properties['formatted'],
@@ -352,7 +342,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
                 'message' => 'No address found for these coordinates'
             ]);
         }
-        
+
     } catch (Exception $e) {
         echo json_encode([
             'success' => false,
@@ -365,12 +355,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
 // Handle AJAX request for route calculation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_POST['ajax_request'] === 'calculate_route') {
     header('Content-Type: application/json');
-    
+
     $start_lat = $_POST['start_lat'] ?? '';
     $start_lng = $_POST['start_lng'] ?? '';
     $end_lat = $_POST['end_lat'] ?? '';
     $end_lng = $_POST['end_lng'] ?? '';
-    
+
     if (empty($start_lat) || empty($start_lng) || empty($end_lat) || empty($end_lng)) {
         echo json_encode([
             'success' => false,
@@ -378,18 +368,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
         ]);
         exit();
     }
-    
+
     // Use Geoapify Routing API
     $routing_url = "https://api.geoapify.com/v1/routing?waypoints=" . $start_lat . "," . $start_lng . "|" . $end_lat . "," . $end_lng . "&mode=drive&apiKey=" . $geoapify_api_key;
-    
+
     try {
         $response = file_get_contents($routing_url);
         $data = json_decode($response, true);
-        
+
         if (isset($data['features']) && count($data['features']) > 0) {
             $feature = $data['features'][0];
             $properties = $feature['properties'];
-            
+
             echo json_encode([
                 'success' => true,
                 'distance' => $properties['distance'], // in meters
@@ -402,7 +392,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
                 'message' => 'No route found'
             ]);
         }
-        
+
     } catch (Exception $e) {
         echo json_encode([
             'success' => false,
@@ -413,19 +403,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_request']) && $_
 }
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get passenger information
     $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$passenger_info) {
         throw new Exception("Passenger information not found.");
     }
-    
+
     // Get active ride for passenger (accepted or ongoing)
     $stmt = $conn->prepare("
         SELECT rb.*, 
@@ -446,12 +436,12 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $active_ride = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     // If there's an active ride, check if it's completed (this shouldn't happen but just in case)
     if ($active_ride && $active_ride['booking_status'] === 'completed') {
         $active_ride = null;
     }
-    
+
     // Get available drivers (those with is_available = 1 and online_status = 1)
     $stmt = $conn->prepare("
         SELECT d.*, v.vehicle_type, v.vehicle_plate 
@@ -464,7 +454,7 @@ try {
     $stmt->execute();
     $available_drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $total_drivers_count = count($available_drivers);
-    
+
 } catch (PDOException $e) {
     $error = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -483,38 +473,38 @@ function getInitials($fname, $lname) {
 // Function to calculate distance between two coordinates in km
 function calculateDistance($lat1, $lon1, $lat2, $lon2) {
     $earthRadius = 6371; // Earth's radius in kilometers
-    
+
     $latFrom = deg2rad($lat1);
     $lonFrom = deg2rad($lon1);
     $latTo = deg2rad($lat2);
     $lonTo = deg2rad($lon2);
-    
+
     $latDelta = $latTo - $latFrom;
     $lonDelta = $lonTo - $lonFrom;
-    
+
     $angle = 2 * asin(sqrt(pow(sin($latDelta / 2), 2) +
         cos($latFrom) * cos($latTo) * pow(sin($lonDelta / 2), 2)));
-    
+
     return $angle * $earthRadius;
 }
 
 // Function to estimate ETA based on distance and traffic
 function estimateETA($distance, $traffic = 'normal') {
     $averageSpeed = 30; // Average speed in km/h
-    
+
     // Adjust speed based on traffic
     if ($traffic == 'heavy') {
         $averageSpeed = 15;
     } elseif ($traffic == 'light') {
         $averageSpeed = 40;
     }
-    
+
     $hours = $distance / $averageSpeed;
     $minutes = round($hours * 60);
-    
+
     // Add buffer time
     $minutes += round($minutes * 0.2); // Add 20% buffer
-    
+
     return max(3, $minutes); // Minimum 3 minutes
 }
 ?>
@@ -549,7 +539,7 @@ function estimateETA($distance, $traffic = 'normal') {
             --card-radius: 12px;
             --element-radius: 8px;
             --transition: all 0.3s ease;
-            
+
             /* Dark mode variables */
             --bg-dark: #0f1419;
             --bg-card-dark: #1e2328;
@@ -558,14 +548,14 @@ function estimateETA($distance, $traffic = 'normal') {
             --text-muted-dark: #a0a4a8;
             --border-dark: #2a2f35;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -574,46 +564,46 @@ function estimateETA($distance, $traffic = 'normal') {
             transition: var(--transition);
             overflow-x: hidden;
         }
-        
+
         /* Dark Mode Styles */
         body.dark-mode {
             background-color: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .main-content {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .card {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .card-header {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border-bottom: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .form-control {
             background-color: var(--bg-dark);
             border-color: var(--border-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .form-control:focus {
             background-color: var(--bg-dark);
             border-color: var(--primary);
             color: var(--text-dark-mode);
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         body.dark-mode .text-muted {
             color: var(--text-muted-dark) !important;
         }
-        
+
         /* Non-scrollable Sidebar Styles */
         .sidebar {
             width: var(--sidebar-width);
@@ -627,33 +617,33 @@ function estimateETA($distance, $traffic = 'normal') {
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0;
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0;
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -669,44 +659,44 @@ function estimateETA($distance, $traffic = 'normal') {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .user-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             flex: 1;
             display: flex;
             flex-direction: column;
             overflow: hidden;
         }
-        
+
         .nav-main {
             flex: 1;
             overflow-y: auto;
             min-height: 0;
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -717,27 +707,27 @@ function estimateETA($distance, $traffic = 'normal') {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
             flex-shrink: 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
@@ -745,7 +735,7 @@ function estimateETA($distance, $traffic = 'normal') {
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             margin-top: auto;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -754,7 +744,7 @@ function estimateETA($distance, $traffic = 'normal') {
             transition: var(--transition);
             min-height: 100vh;
         }
-        
+
         /* Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -766,7 +756,7 @@ function estimateETA($distance, $traffic = 'normal') {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -777,7 +767,7 @@ function estimateETA($distance, $traffic = 'normal') {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -788,7 +778,7 @@ function estimateETA($distance, $traffic = 'normal') {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -797,7 +787,7 @@ function estimateETA($distance, $traffic = 'normal') {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -806,7 +796,7 @@ function estimateETA($distance, $traffic = 'normal') {
             z-index: 1;
             max-width: 600px;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -817,16 +807,16 @@ function estimateETA($distance, $traffic = 'normal') {
             font-size: 0.9rem;
             backdrop-filter: blur(4px);
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
         }
-        
+
         /* UPDATED: Active Ride Section - Blue color like driver map.php */
         .active-ride-section {
             margin-bottom: 20px;
         }
-        
+
         .active-ride-card {
             background: linear-gradient(120deg, #4285f4 0%, #1a56db 100%);
             color: white;
@@ -837,7 +827,7 @@ function estimateETA($distance, $traffic = 'normal') {
             position: relative;
             overflow: hidden;
         }
-        
+
         .active-ride-card::before {
             content: "";
             position: absolute;
@@ -848,7 +838,7 @@ function estimateETA($distance, $traffic = 'normal') {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .active-ride-card::after {
             content: "";
             position: absolute;
@@ -859,7 +849,7 @@ function estimateETA($distance, $traffic = 'normal') {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .active-ride-header {
             display: flex;
             justify-content: space-between;
@@ -868,7 +858,7 @@ function estimateETA($distance, $traffic = 'normal') {
             position: relative;
             z-index: 1;
         }
-        
+
         .active-ride-header h3 {
             margin: 0;
             font-weight: 700;
@@ -879,7 +869,7 @@ function estimateETA($distance, $traffic = 'normal') {
             font-size: 1.8rem;
             text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.2);
         }
-        
+
         .ride-status-badge {
             background: rgba(255, 255, 255, 0.2);
             padding: 6px 15px;
@@ -890,7 +880,7 @@ function estimateETA($distance, $traffic = 'normal') {
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }
-        
+
         .ride-info-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -899,7 +889,7 @@ function estimateETA($distance, $traffic = 'normal') {
             position: relative;
             z-index: 1;
         }
-        
+
         .ride-info-item {
             background: rgba(255, 255, 255, 0.1);
             padding: 15px;
@@ -908,12 +898,12 @@ function estimateETA($distance, $traffic = 'normal') {
             border: 1px solid rgba(255, 255, 255, 0.2);
             transition: var(--transition);
         }
-        
+
         .ride-info-item:hover {
             background: rgba(255, 255, 255, 0.15);
             transform: translateY(-2px);
         }
-        
+
         .ride-info-item label {
             font-size: 0.85rem;
             opacity: 0.9;
@@ -922,24 +912,24 @@ function estimateETA($distance, $traffic = 'normal') {
             color: rgba(255, 255, 255, 0.95);
             font-weight: 500;
         }
-        
+
         .ride-info-item .value {
             font-weight: 600;
             font-size: 1.2rem;
             color: white;
         }
-        
+
         .ride-info-item .value a {
             color: white;
             text-decoration: none;
             transition: var(--transition);
         }
-        
+
         .ride-info-item .value a:hover {
             color: var(--secondary-light);
             text-decoration: underline;
         }
-        
+
         /* Ride Action Buttons */
         .ride-actions {
             display: flex;
@@ -948,7 +938,7 @@ function estimateETA($distance, $traffic = 'normal') {
             position: relative;
             z-index: 1;
         }
-        
+
         /* Stats Cards */
         .stats-cards {
             display: grid;
@@ -956,7 +946,7 @@ function estimateETA($distance, $traffic = 'normal') {
             gap: 15px;
             margin-bottom: 25px;
         }
-        
+
         .stat-card {
             background: white;
             border-radius: var(--card-radius);
@@ -966,17 +956,17 @@ function estimateETA($distance, $traffic = 'normal') {
             align-items: center;
             transition: var(--transition);
         }
-        
+
         body.dark-mode .stat-card {
             background: var(--bg-card-dark);
             border: 1px solid var(--border-dark);
         }
-        
+
         .stat-card:hover {
             transform: translateY(-2px);
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
         }
-        
+
         .stat-icon {
             width: 50px;
             height: 50px;
@@ -989,30 +979,30 @@ function estimateETA($distance, $traffic = 'normal') {
             color: var(--primary);
             font-size: 1.5rem;
         }
-        
+
         .stat-info h3 {
             font-size: 1.8rem;
             font-weight: 700;
             margin-bottom: 5px;
             color: var(--dark);
         }
-        
+
         body.dark-mode .stat-info h3 {
             color: var(--text-dark-mode);
         }
-        
+
         .stat-info p {
             color: var(--text-light);
             margin: 0;
         }
-        
+
         /* Map Container */
         .map-container {
             position: relative;
             margin-bottom: 20px;
             height: 500px;
         }
-        
+
         #map {
             height: 100%;
             border-radius: var(--card-radius);
@@ -1020,7 +1010,7 @@ function estimateETA($distance, $traffic = 'normal') {
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
             transition: var(--transition);
         }
-        
+
         .map-overlay {
             position: absolute;
             top: 10px;
@@ -1034,53 +1024,53 @@ function estimateETA($distance, $traffic = 'normal') {
             max-height: 400px;
             overflow-y: auto;
         }
-        
+
         body.dark-mode .map-overlay {
             background: var(--bg-card-dark);
             border: 1px solid var(--border-dark);
         }
-        
+
         .location-status {
             display: flex;
             align-items: center;
             margin-bottom: 10px;
         }
-        
+
         .location-dot {
             width: 10px;
             height: 10px;
             border-radius: 50%;
             margin-right: 8px;
         }
-        
+
         .location-dot.active {
             background-color: var(--success);
             animation: pulse 2s infinite;
         }
-        
+
         .location-dot.inactive {
             background-color: var(--danger);
         }
-        
+
         @keyframes pulse {
             0% { opacity: 1; }
             50% { opacity: 0.5; }
             100% { opacity: 1; }
         }
-        
+
         /* Controls */
         .controls-container {
             display: flex;
             gap: 15px;
             margin-bottom: 20px;
         }
-        
+
         .search-box {
             flex: 1;
             display: flex;
             gap: 10px;
         }
-        
+
         .destination-input {
             flex: 1;
             padding: 10px 15px;
@@ -1090,23 +1080,23 @@ function estimateETA($distance, $traffic = 'normal') {
             transition: var(--transition);
             background: white;
         }
-        
+
         body.dark-mode .destination-input {
             background: var(--bg-dark);
             border-color: var(--border-dark);
         }
-        
+
         .destination-input:focus {
             outline: none;
             border-color: var(--primary);
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.1);
         }
-        
+
         .action-buttons {
             display: flex;
             gap: 10px;
         }
-        
+
         .btn {
             padding: 10px 20px;
             border-radius: var(--element-radius);
@@ -1119,65 +1109,65 @@ function estimateETA($distance, $traffic = 'normal') {
             align-items: center;
             gap: 8px;
         }
-        
+
         .btn-primary {
             background-color: var(--primary);
             color: white;
         }
-        
+
         .btn-primary:hover {
             background-color: var(--primary-dark);
         }
-        
+
         .btn-success {
             background-color: var(--success);
             color: white;
         }
-        
+
         .btn-success:hover {
             background-color: #2da44e;
         }
-        
+
         .btn-danger {
             background-color: var(--danger);
             color: white;
         }
-        
+
         .btn-danger:hover {
             background-color: #e02d20;
         }
-        
+
         .btn-outline {
             background-color: transparent;
             border: 1px solid var(--gray);
             color: var(--text-dark);
         }
-        
+
         body.dark-mode .btn-outline {
             border-color: var(--border-dark);
             color: var(--text-dark-mode);
         }
-        
+
         .btn-outline:hover {
             background-color: var(--light);
         }
-        
+
         body.dark-mode .btn-outline:hover {
             background-color: var(--border-dark);
         }
-        
+
         /* Nearby Drivers Section */
         .nearby-drivers-section {
             margin-bottom: 25px;
         }
-        
+
         .nearby-drivers-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
             gap: 15px;
             margin-top: 15px;
         }
-        
+
         /* Driver List */
         .drivers-list {
             display: grid;
@@ -1185,7 +1175,7 @@ function estimateETA($distance, $traffic = 'normal') {
             gap: 15px;
             margin-top: 20px;
         }
-        
+
         .driver-card {
             background: white;
             border-radius: var(--card-radius);
@@ -1195,29 +1185,29 @@ function estimateETA($distance, $traffic = 'normal') {
             cursor: pointer;
             border: 2px solid transparent;
         }
-        
+
         body.dark-mode .driver-card {
             background: var(--bg-card-dark);
             border-color: var(--border-dark);
         }
-        
+
         .driver-card:hover {
             transform: translateY(-2px);
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
             border-color: var(--primary);
         }
-        
+
         .driver-card.selected {
             border-color: var(--primary);
             background-color: rgba(66, 133, 244, 0.05);
         }
-        
+
         .driver-header {
             display: flex;
             align-items: center;
             margin-bottom: 10px;
         }
-        
+
         .driver-avatar {
             width: 40px;
             height: 40px;
@@ -1230,22 +1220,22 @@ function estimateETA($distance, $traffic = 'normal') {
             font-weight: 500;
             margin-right: 10px;
         }
-        
+
         .driver-info h5 {
             font-weight: 500;
             margin-bottom: 2px;
             color: var(--dark);
         }
-        
+
         body.dark-mode .driver-info h5 {
             color: var(--text-dark-mode);
         }
-        
+
         .driver-info .rating {
             color: var(--warning);
             font-size: 0.85rem;
         }
-        
+
         .driver-details {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -1253,22 +1243,22 @@ function estimateETA($distance, $traffic = 'normal') {
             margin-top: 10px;
             font-size: 0.85rem;
         }
-        
+
         .detail-item {
             display: flex;
             align-items: center;
             gap: 5px;
             color: var(--text-light);
         }
-        
+
         body.dark-mode .detail-item {
             color: var(--text-muted-dark);
         }
-        
+
         .detail-item i {
             color: var(--primary);
         }
-        
+
         .driver-footer {
             display: flex;
             justify-content: space-between;
@@ -1277,52 +1267,52 @@ function estimateETA($distance, $traffic = 'normal') {
             padding-top: 10px;
             border-top: 1px solid var(--gray);
         }
-        
+
         body.dark-mode .driver-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         .price {
             font-weight: 600;
             color: var(--success);
             font-size: 1.1rem;
         }
-        
+
         .distance {
             color: var(--text-light);
             font-size: 0.85rem;
         }
-        
+
         /* Modal Styles */
         .modal-content {
             border-radius: var(--card-radius);
             box-shadow: 0 5px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         body.dark-mode .modal-content {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         .modal-header {
             border-bottom: 1px solid rgba(0, 0, 0, 0.1);
             padding: 15px;
         }
-        
+
         body.dark-mode .modal-header {
             border-bottom-color: var(--border-dark);
         }
-        
+
         .modal-footer {
             border-top: 1px solid rgba(0, 0, 0, 0.1);
             padding: 15px;
         }
-        
+
         body.dark-mode .modal-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         /* Loading Spinner */
         .loading-spinner {
             display: none;
@@ -1336,7 +1326,7 @@ function estimateETA($distance, $traffic = 'normal') {
             align-items: center;
             justify-content: center;
         }
-        
+
         .spinner {
             width: 50px;
             height: 50px;
@@ -1345,53 +1335,53 @@ function estimateETA($distance, $traffic = 'normal') {
             border-radius: 50%;
             animation: spin 1s linear infinite;
         }
-        
+
         @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
-        
+
         /* Custom Map Popups */
         .leaflet-popup-content {
             font-family: 'Poppins', sans-serif;
         }
-        
+
         .driver-popup {
             min-width: 200px;
         }
-        
+
         .driver-popup b {
             color: var(--primary);
             font-size: 1.1rem;
         }
-        
+
         .driver-popup button {
             margin-top: 10px;
             width: 100%;
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
                 padding: 15px;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1407,54 +1397,54 @@ function estimateETA($distance, $traffic = 'normal') {
                 transition: var(--transition);
                 font-size: 0.9rem;
             }
-            
+
             .controls-container {
                 flex-direction: column;
             }
-            
+
             .stats-cards {
                 grid-template-columns: 1fr;
             }
-            
+
             .nearby-drivers-grid,
             .drivers-list {
                 grid-template-columns: 1fr;
             }
-            
+
             .map-overlay {
                 width: calc(100% - 30px);
                 left: 15px;
             }
-            
+
             .map-container {
                 height: 400px;
             }
-            
+
             .ride-info-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .active-ride-header {
                 flex-direction: column;
                 align-items: flex-start;
                 gap: 10px;
             }
-            
+
             .ride-status-badge {
                 align-self: flex-start;
             }
-            
+
             .ride-actions {
                 flex-direction: column;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
             }
         }
-        
+
         /* New styles for nearby drivers */
         .nearby-badge {
             background-color: var(--success);
@@ -1464,7 +1454,7 @@ function estimateETA($distance, $traffic = 'normal') {
             font-size: 0.75rem;
             margin-left: 5px;
         }
-        
+
         .distance-badge {
             background-color: var(--primary);
             color: white;
@@ -1472,11 +1462,11 @@ function estimateETA($distance, $traffic = 'normal') {
             border-radius: 10px;
             font-size: 0.75rem;
         }
-        
+
         .nearby-driver-card {
             border-left: 4px solid var(--success);
         }
-        
+
         /* Geoapify specific styles */
         .geocode-results {
             max-height: 200px;
@@ -1485,21 +1475,21 @@ function estimateETA($distance, $traffic = 'normal') {
             border-radius: 5px;
             margin-top: 5px;
         }
-        
+
         .geocode-result-item {
             padding: 8px;
             cursor: pointer;
             border-bottom: 1px solid #eee;
         }
-        
+
         .geocode-result-item:hover {
             background-color: #f8f9fa;
         }
-        
+
         .geocode-result-item:last-child {
             border-bottom: none;
         }
-        
+
         .geocode-address-type {
             font-size: 0.8em;
             color: #666;
@@ -1508,21 +1498,21 @@ function estimateETA($distance, $traffic = 'normal') {
             border-radius: 3px;
             margin-left: 5px;
         }
-        
+
         body.dark-mode .geocode-result-item:hover {
             background-color: #2a2f35;
         }
-        
+
         body.dark-mode .geocode-address-type {
             background-color: #3a3f45;
             color: #ccc;
         }
-        
+
         /* Add this to your existing CSS */
         .search-box {
             position: relative;
         }
-        
+
         .address-results {
             position: absolute;
             top: 100%;
@@ -1536,39 +1526,39 @@ function estimateETA($distance, $traffic = 'normal') {
             z-index: 1000;
             display: none;
         }
-        
+
         body.dark-mode .address-results {
             background: var(--bg-card-dark);
             border-color: var(--border-dark);
         }
-        
+
         .address-result-item {
             padding: 8px 12px;
             cursor: pointer;
             border-bottom: 1px solid #eee;
         }
-        
+
         body.dark-mode .address-result-item {
             border-bottom-color: var(--border-dark);
         }
-        
+
         .address-result-item:hover {
             background-color: #f8f9fa;
         }
-        
+
         body.dark-mode .address-result-item:hover {
             background-color: #2a2f35;
         }
-        
+
         .address-result-item:last-child {
             border-bottom: none;
         }
-        
+
         .address-details {
             font-size: 0.8em;
             color: #666;
         }
-        
+
         body.dark-mode .address-details {
             color: #aaa;
         }
@@ -1581,7 +1571,7 @@ function estimateETA($distance, $traffic = 'normal') {
             <h2>GoRide</h2>
             <p>Passenger Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
@@ -1593,7 +1583,7 @@ function estimateETA($distance, $traffic = 'normal') {
             <h4><?php echo htmlspecialchars($passenger_info['fname'] . ' ' . $passenger_info['lname']); ?></h4>
             <p>"A journey is best measured in friends rather than miles"</p>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1622,9 +1612,9 @@ function estimateETA($distance, $traffic = 'normal') {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link">
                     <i class="fas fa-cog"></i> Settings
@@ -1640,7 +1630,7 @@ function estimateETA($distance, $traffic = 'normal') {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1652,7 +1642,7 @@ function estimateETA($distance, $traffic = 'normal') {
         <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Page Header -->
         <div class="page-header">
             <h1><i class="fas fa-car"></i> Find Your Ride</h1>
@@ -1661,7 +1651,7 @@ function estimateETA($distance, $traffic = 'normal') {
                 <i class="fas fa-map-marker-alt"></i> Currently in Jasaan
             </div>
         </div>
-        
+
         <!-- Display success/error messages -->
         <?php if (!empty($success)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1669,14 +1659,14 @@ function estimateETA($distance, $traffic = 'normal') {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <?php echo $error; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <!-- UPDATED: Active Ride Section - Blue color, with action buttons -->
         <?php if ($active_ride): ?>
         <div class="active-ride-section">
@@ -1685,7 +1675,7 @@ function estimateETA($distance, $traffic = 'normal') {
                     <h3><i class="fas fa-car"></i> Active Ride</h3>
                     <span class="ride-status-badge"><?php echo strtoupper($active_ride['booking_status']); ?></span>
                 </div>
-                
+
                 <div class="ride-info-grid">
                     <div class="ride-info-item">
                         <label>Driver</label>
@@ -1720,7 +1710,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         <div class="value"><?php echo htmlspecialchars(($active_ride['vehicle_type'] ?? 'Car') . ' • ' . ($active_ride['vehicle_plate'] ?? 'N/A')); ?></div>
                     </div>
                 </div>
-                
+
                 <!-- Ride Action Buttons -->
                 <div class="ride-actions">
                     <button class="btn btn-success" onclick="completeRide(<?php echo $active_ride['booking_id']; ?>)">
@@ -1733,11 +1723,11 @@ function estimateETA($distance, $traffic = 'normal') {
             </div>
         </div>
         <?php endif; ?>
-        
+
         <!-- Geoapify API Key (hidden) -->
         <input type="hidden" id="geoapifyApiKey" value="<?php echo htmlspecialchars($geoapify_api_key); ?>">
         <input type="hidden" id="passengerId" value="<?php echo $_SESSION['user_id']; ?>">
-        
+
         <!-- Stats Cards -->
         <div class="stats-cards">
             <div class="stat-card">
@@ -1768,7 +1758,7 @@ function estimateETA($distance, $traffic = 'normal') {
                 </div>
             </div>
         </div>
-        
+
         <!-- Only show booking controls if there's no active ride -->
         <?php if (!$active_ride): ?>
         <!-- Controls -->
@@ -1801,7 +1791,7 @@ function estimateETA($distance, $traffic = 'normal') {
             <i class="fas fa-info-circle"></i> You have an active ride. Please complete or cancel your current ride before booking a new one.
         </div>
         <?php endif; ?>
-        
+
         <!-- Map Container -->
         <div class="map-container">
             <div id="map"></div>
@@ -1824,7 +1814,7 @@ function estimateETA($distance, $traffic = 'normal') {
                 </div>
             </div>
         </div>
-        
+
         <!-- Only show driver listings if there's no active ride -->
         <?php if (!$active_ride): ?>
         <!-- Nearby Drivers Section -->
@@ -1845,7 +1835,7 @@ function estimateETA($distance, $traffic = 'normal') {
                 </div>
             </div>
         </div>
-        
+
         <!-- Available Drivers Section -->
         <div class="card">
             <div class="card-header">
@@ -1864,14 +1854,14 @@ function estimateETA($distance, $traffic = 'normal') {
                             $barangays = array_keys($barangay_coords);
                             $driver_location = $barangays[array_rand($barangays)];
                             $driver_coords = $barangay_coords[$driver_location] ?? $jasaan_coords;
-                            
+
                             // Calculate distance from user to driver (will be calculated dynamically in JS)
                             $distance = 0; // Will be calculated in JavaScript
-            
+
                             // Calculate estimated price based on base rate and distance (will be updated in JS)
                             $basePrice = 50.00; // Base fare
                             $price = $basePrice; // Initial price
-                            
+
                             // Calculate ETA (will be updated in JS)
                             $eta = 0;
                             ?>
@@ -1898,7 +1888,7 @@ function estimateETA($distance, $traffic = 'normal') {
                                         </div>
                                     </div>
                                 </div>
-                                
+
                                 <div class="driver-details">
                                     <div class="detail-item">
                                         <i class="fas fa-car"></i>
@@ -1917,7 +1907,7 @@ function estimateETA($distance, $traffic = 'normal') {
                                         <span><?php echo $driver['total_rides'] ?? 0; ?> Rides</span>
                                     </div>
                                 </div>
-                                
+
                                 <div class="driver-footer">
                                     <div>
                                         <div class="price" id="price-<?php echo $driver['driver_id']; ?>">₱<?php echo number_format($price, 2); ?></div>
@@ -2030,39 +2020,39 @@ function estimateETA($distance, $traffic = 'normal') {
             let geoapifyApiKey = $('#geoapifyApiKey').val();
             let passengerId = $('#passengerId').val();
             let hasActiveRide = <?php echo $active_ride ? 'true' : 'false'; ?>;
-            
+
             // If there's an active ride, disable booking functionality
             if (hasActiveRide) {
                 $('.driver-card').css('pointer-events', 'none').css('opacity', '0.6');
                 $('#destinationInput, #destinationSelect, #searchBtn').prop('disabled', true);
             }
-            
+
             // Geoapify autocomplete for address input
             let addressTimeout;
             $('#destinationInput').on('input', function() {
                 if (hasActiveRide) return;
                 clearTimeout(addressTimeout);
                 const query = $(this).val().trim();
-                
+
                 if (query.length < 3) {
                     $('#addressResults').hide().empty();
                     return;
                 }
-                
+
                 addressTimeout = setTimeout(() => {
                     searchAddresses(query);
                 }, 300);
             });
-            
+
             // Search addresses using Geoapify
             function searchAddresses(query) {
                 if (!geoapifyApiKey || geoapifyApiKey === 'YOUR_GEOAPIFY_API_KEY') {
                     console.warn('Geoapify API key not configured');
                     return;
                 }
-                
+
                 const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(query + ', Jasaan, Philippines')}&apiKey=${geoapifyApiKey}`;
-                
+
                 $.ajax({
                     url: url,
                     method: 'GET',
@@ -2078,16 +2068,16 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 });
             }
-            
+
             // Display address results
             function displayAddressResults(features) {
                 const resultsDiv = $('#addressResults');
                 resultsDiv.empty();
-                
+
                 features.forEach(feature => {
                     const properties = feature.properties;
                     const item = $('<div>').addClass('address-result-item');
-                    
+
                     item.html(`
                         <div><strong>${properties.formatted}</strong></div>
                         <div class="address-details">
@@ -2095,42 +2085,42 @@ function estimateETA($distance, $traffic = 'normal') {
                             ${properties.address_line2 ? ', ' + properties.address_line2 : ''}
                         </div>
                     `);
-                    
+
                     item.on('click', function() {
                         $('#destinationInput').val(properties.formatted);
                         resultsDiv.hide();
-                        
+
                         // Store the coordinates for later use
                         currentDestinationCoords = {
                             lat: feature.geometry.coordinates[1],
                             lng: feature.geometry.coordinates[0]
                         };
                         currentDestination = properties.formatted;
-                        
+
                         // Show on map
                         showDestinationOnMap(properties.formatted, currentDestinationCoords);
                     });
-                    
+
                     resultsDiv.append(item);
                 });
-                
+
                 resultsDiv.show();
             }
-            
+
             // Hide address results when clicking outside
             $(document).on('click', function(e) {
                 if (!$(e.target).closest('.search-box').length) {
                     $('#addressResults').hide();
                 }
             });
-            
+
             // Show destination on map
             function showDestinationOnMap(address, coords) {
                 // Remove existing destination marker
                 if (destinationMarker) {
                     map.removeLayer(destinationMarker);
                 }
-                
+
                 // Add destination marker
                 destinationMarker = L.marker([coords.lat, coords.lng], {
                     icon: L.icon({
@@ -2144,32 +2134,32 @@ function estimateETA($distance, $traffic = 'normal') {
                 }).addTo(map)
                 .bindPopup(`<b>Destination</b><br>${address}`)
                 .openPopup();
-                
+
                 // Center map on destination
                 map.setView([coords.lat, coords.lng], 14);
-                
+
                 // Show routes
                 if (selectedDriver) {
                     showRouteToDestination();
                 }
             }
-            
+
             // Initialize map
             function initMap(lat, lng) {
                 const defaultCoords = [<?php echo $jasaan_coords['lat']; ?>, <?php echo $jasaan_coords['lng']; ?>];
-                
+
                 // Use user location if available, otherwise use default
                 const mapCoords = userLocation ? [userLocation.lat, userLocation.lng] : defaultCoords;
-                
+
                 // Initialize map
                 map = L.map('map').setView(mapCoords, 14);
-                
+
                 // Use OpenStreetMap tiles
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
                     maxZoom: 19
                 }).addTo(map);
-                
+
                 // Add Geoapify geocoder control
                 if (geoapifyApiKey && geoapifyApiKey !== 'YOUR_GEOAPIFY_API_KEY') {
                     L.Control.geocoder({
@@ -2186,36 +2176,36 @@ function estimateETA($distance, $traffic = 'normal') {
                         const result = e.geocode;
                         const address = result.name;
                         const center = result.center;
-                        
+
                         $('#destinationInput').val(address);
                         currentDestination = address;
                         currentDestinationCoords = { lat: center.lat, lng: center.lng };
-                        
+
                         showDestinationOnMap(address, currentDestinationCoords);
                     })
                     .addTo(map);
                 }
-                
+
                 // Add user marker if location is available
                 if (userLocation) {
                     addUserMarker();
                 }
-                
+
                 // Add drivers from PHP data only if no active ride
                 if (!hasActiveRide) {
                     addDriverMarkers();
                 }
-                
+
                 // Add map controls
                 L.control.scale().addTo(map);
             }
-            
+
             // Add user marker with reverse geocoding
             function addUserMarker() {
                 if (userMarker) {
                     map.removeLayer(userMarker);
                 }
-                
+
                 userMarker = L.marker([userLocation.lat, userLocation.lng], {
                     icon: L.icon({
                         iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
@@ -2226,7 +2216,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         shadowSize: [41, 41]
                     })
                 }).addTo(map);
-                
+
                 // Get address from coordinates using reverse geocoding
                 getAddressFromCoordinates(userLocation.lat, userLocation.lng).then(address => {
                     userMarker.bindPopup(`<b>Your Location</b><br>${address}`).openPopup();
@@ -2241,16 +2231,16 @@ function estimateETA($distance, $traffic = 'normal') {
                         <small>Lat: ${userLocation.lat.toFixed(6)}, Lng: ${userLocation.lng.toFixed(6)}</small>
                     `);
                 });
-                
+
                 // Update driver distances after user location is set
                 updateDriverDistances();
-                
+
                 // Load nearby drivers only if no active ride
                 if (!hasActiveRide) {
                     loadNearbyDrivers();
                 }
             }
-            
+
             // Get address from coordinates using Geoapify reverse geocoding
             function getAddressFromCoordinates(lat, lng) {
                 return new Promise((resolve, reject) => {
@@ -2258,7 +2248,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         reject('API key not configured');
                         return;
                     }
-                    
+
                     $.ajax({
                         url: '',
                         type: 'POST',
@@ -2280,11 +2270,11 @@ function estimateETA($distance, $traffic = 'normal') {
                     });
                 });
             }
-            
+
             // Load nearby drivers via AJAX
             function loadNearbyDrivers() {
                 if (!userLocation || hasActiveRide) return;
-                
+
                 $.ajax({
                     url: '',
                     type: 'POST',
@@ -2298,19 +2288,19 @@ function estimateETA($distance, $traffic = 'normal') {
                     success: function(response) {
                         if (response.success) {
                             nearbyDrivers = response.nearby_drivers;
-                            
+
                             // Update counts
                             $('#nearbyDriversCount').text(response.nearby_count);
                             $('#mapNearbyCount').text(response.nearby_count);
                             $('#nearbyDriversBadge').text(response.nearby_count);
                             $('#totalDriversCount').text(response.total_count);
-                            
+
                             // Update nearby drivers grid
                             updateNearbyDriversGrid();
-                            
+
                             // Update nearby drivers list in map overlay
                             updateNearbyDriversList();
-                            
+
                             // Calculate and update average ETA
                             calculateAverageETA();
                         }
@@ -2320,11 +2310,11 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 });
             }
-            
+
             // Update nearby drivers grid
             function updateNearbyDriversGrid() {
                 const grid = $('#nearbyDriversGrid');
-                
+
                 if (nearbyDrivers.length === 0) {
                     grid.html(`
                         <div class="text-center py-4">
@@ -2335,13 +2325,13 @@ function estimateETA($distance, $traffic = 'normal') {
                     `);
                     return;
                 }
-                
+
                 let html = '';
                 nearbyDrivers.forEach(function(driver) {
                     const initials = getInitials(driver.fname, driver.lname);
                     const price = calculatePrice(driver.distance);
                     const eta = estimateETA(driver.distance);
-                    
+
                     html += `
                         <div class="driver-card nearby-driver-card" 
                              data-driver-id="${driver.driver_id}"
@@ -2364,7 +2354,7 @@ function estimateETA($distance, $traffic = 'normal') {
                                     </div>
                                 </div>
                             </div>
-                            
+
                             <div class="driver-details">
                                 <div class="detail-item">
                                     <i class="fas fa-car"></i>
@@ -2383,7 +2373,7 @@ function estimateETA($distance, $traffic = 'normal') {
                                     <span>${eta} min</span>
                                 </div>
                             </div>
-                            
+
                             <div class="driver-footer">
                                 <div>
                                     <div class="price">₱${price.toFixed(2)}</div>
@@ -2397,19 +2387,19 @@ function estimateETA($distance, $traffic = 'normal') {
                         </div>
                     `;
                 });
-                
+
                 grid.html(html);
             }
-            
+
             // Update nearby drivers list in map overlay
             function updateNearbyDriversList() {
                 const list = $('#nearbyList');
-                
+
                 if (nearbyDrivers.length === 0) {
                     list.html('<small class="text-muted">No drivers nearby</small>');
                     return;
                 }
-                
+
                 let html = '<div class="list-group">';
                 nearbyDrivers.slice(0, 3).forEach(function(driver) {
                     const eta = estimateETA(driver.distance);
@@ -2430,7 +2420,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         </div>
                     `;
                 });
-                
+
                 if (nearbyDrivers.length > 3) {
                     html += `
                         <div class="list-group-item text-center p-2">
@@ -2438,40 +2428,40 @@ function estimateETA($distance, $traffic = 'normal') {
                         </div>
                     `;
                 }
-                
+
                 html += '</div>';
                 list.html(html);
             }
-            
+
             // Calculate average ETA
             function calculateAverageETA() {
                 if (nearbyDrivers.length === 0) {
                     $('#averageETA').text('0');
                     return;
                 }
-                
+
                 let totalETA = 0;
                 nearbyDrivers.forEach(function(driver) {
                     totalETA += estimateETA(driver.distance);
                 });
-                
+
                 const averageETA = Math.round(totalETA / nearbyDrivers.length);
                 $('#averageETA').text(averageETA);
             }
-            
+
             // Calculate price based on distance
             function calculatePrice(distance) {
                 const basePrice = 50;
                 const pricePerKm = 10;
                 return basePrice + (distance * pricePerKm);
             }
-            
+
             // Add driver markers to map
             function addDriverMarkers() {
                 // Clear existing markers
                 driverMarkers.forEach(marker => map.removeLayer(marker));
                 driverMarkers = [];
-                
+
                 // Get all driver cards
                 $('.driver-card').each(function() {
                     const $card = $(this);
@@ -2482,7 +2472,7 @@ function estimateETA($distance, $traffic = 'normal') {
                     const basePrice = parseFloat($card.data('base-price'));
                     const driverId = $card.data('driver-id');
                     const location = $card.data('location');
-                    
+
                     if (!isNaN(lat) && !isNaN(lng)) {
                         // Create custom driver icon
                         const driverIcon = L.icon({
@@ -2493,27 +2483,27 @@ function estimateETA($distance, $traffic = 'normal') {
                             popupAnchor: [1, -34],
                             shadowSize: [41, 41]
                         });
-                        
+
                         // Create marker
                         const marker = L.marker([lat, lng], {
                             icon: driverIcon,
                             driverId: driverId
                         }).addTo(map);
-                        
+
                         // Store marker reference
                         driverMarkers.push(marker);
-                        
+
                         // Add click event to marker
                         marker.on('click', function() {
                             selectDriver(driverId);
                         });
-                        
+
                         // Add popup with updated price
                         updateDriverPopup(marker, driverId);
                     }
                 });
             }
-            
+
             // Update driver popup with current information
             function updateDriverPopup(marker, driverId) {
                 const $card = $(`.driver-card[data-driver-id="${driverId}"]`);
@@ -2524,7 +2514,7 @@ function estimateETA($distance, $traffic = 'normal') {
                     const price = $card.data('price') || $card.data('base-price');
                     const distance = $card.data('distance') || 0;
                     const eta = $card.data('eta') || 'Calculating...';
-                    
+
                     marker.bindPopup(`
                         <div class="driver-popup">
                             <b>${name}</b><br>
@@ -2538,7 +2528,7 @@ function estimateETA($distance, $traffic = 'normal') {
                             </button>
                         </div>
                     `);
-                    
+
                     // Add event listener to select driver button in popup
                     marker.on('popupopen', function() {
                         $('.select-driver-btn').off('click').on('click', function() {
@@ -2549,42 +2539,42 @@ function estimateETA($distance, $traffic = 'normal') {
                     });
                 }
             }
-            
+
             // Update driver distances and prices based on user location
             function updateDriverDistances() {
                 if (!userLocation || hasActiveRide) return;
-                
+
                 $('.driver-card').each(function() {
                     const $card = $(this);
                     const driverId = $card.data('driver-id');
                     const lat = parseFloat($card.data('lat'));
                     const lng = parseFloat($card.data('lng'));
                     const basePrice = parseFloat($card.data('base-price'));
-                    
+
                     if (!isNaN(lat) && !isNaN(lng)) {
                         // Calculate distance from user to driver
                         const distance = calculateDistance(
                             userLocation.lat, userLocation.lng,
                             lat, lng
                         );
-                        
+
                         // Calculate price based on distance
                         const pricePerKm = 10; // 10 pesos per km
                         const price = basePrice + (distance * pricePerKm);
-                        
+
                         // Calculate ETA
                         const eta = estimateETA(distance);
-                        
+
                         // Update card data
                         $card.data('distance', distance);
                         $card.data('price', price);
                         $card.data('eta', eta);
-                        
+
                         // Update UI
                         $(`#distance-${driverId}`).html(`Distance: ${distance.toFixed(1)} km`);
                         $(`#price-${driverId}`).html(`₱${price.toFixed(2)}`);
                         $(`#eta-${driverId}`).html(`ETA: ${eta} min`);
-                        
+
                         // Update marker popup
                         const marker = driverMarkers.find(m => m.options.driverId == driverId);
                         if (marker) {
@@ -2593,22 +2583,22 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 });
             }
-            
+
             // Get user's current location
             function getUserLocation() {
                 if (navigator.geolocation) {
                     $('#locationStatus').addClass('active');
                     $('#locationText').text('Getting location...');
-                    
+
                     navigator.geolocation.getCurrentPosition(
                         function(position) {
                             userLocation = {
                                 lat: position.coords.latitude,
                                 lng: position.coords.longitude
                             };
-                            
+
                             $('#locationStatus').addClass('active');
-                            
+
                             // Update map if already initialized
                             if (map) {
                                 map.setView([userLocation.lat, userLocation.lng], 15);
@@ -2616,24 +2606,24 @@ function estimateETA($distance, $traffic = 'normal') {
                             } else {
                                 initMap(userLocation.lat, userLocation.lng);
                             }
-                            
+
                             // Start watching position for updates
                             navigator.geolocation.watchPosition(
                                 function(position) {
                                     if (userLocation) {
                                         userLocation.lat = position.coords.latitude;
                                         userLocation.lng = position.coords.longitude;
-                                        
+
                                         if (userMarker) {
                                             userMarker.setLatLng([userLocation.lat, userLocation.lng]);
                                         }
-                                        
+
                                         // Update driver distances when user moves
                                         updateDriverDistances();
-                                        
+
                                         // Update nearby drivers when user moves
                                         loadNearbyDrivers();
-                                        
+
                                         // Update route if driver is selected
                                         if (selectedDriver && userRouteControl) {
                                             showRouteToDriver();
@@ -2653,7 +2643,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         function(error) {
                             console.error('Geolocation error:', error);
                             $('#locationStatus').removeClass('active').addClass('inactive');
-                            
+
                             let errorMessage = 'Location access denied. Using Jasaan as default.';
                             switch(error.code) {
                                 case error.PERMISSION_DENIED:
@@ -2669,14 +2659,14 @@ function estimateETA($distance, $traffic = 'normal') {
                                     errorMessage = "Unknown error getting location.";
                                     break;
                             }
-                            
+
                             $('#locationText').text(errorMessage);
-                            
+
                             // Initialize map with default location
                             if (!map) {
                                 initMap();
                             }
-                            
+
                             // Still load drivers even without location
                             if (!hasActiveRide) {
                                 loadNearbyDrivers();
@@ -2691,25 +2681,25 @@ function estimateETA($distance, $traffic = 'normal') {
                 } else {
                     $('#locationStatus').removeClass('active').addClass('inactive');
                     $('#locationText').text('Geolocation not supported. Using Jasaan as default location.');
-                    
+
                     if (!map) {
                         initMap();
                     }
-                    
+
                     // Still load drivers even without geolocation
                     if (!hasActiveRide) {
                         loadNearbyDrivers();
                     }
                 }
             }
-            
+
             // Select a driver
             function selectDriver(driverId) {
                 if (hasActiveRide) {
                     alert('You have an active ride. Please complete or cancel your current ride before selecting a new driver.');
                     return;
                 }
-                
+
                 // Reset previous selection
                 $('.driver-card').removeClass('selected');
                 driverMarkers.forEach(marker => {
@@ -2722,7 +2712,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         shadowSize: [41, 41]
                     }));
                 });
-                
+
                 // Find and select the driver
                 const $driverCard = $(`.driver-card[data-driver-id="${driverId}"]`);
                 if ($driverCard.length) {
@@ -2739,11 +2729,11 @@ function estimateETA($distance, $traffic = 'normal') {
                         rating: $driverCard.data('rating'),
                         totalRides: $driverCard.data('total-rides')
                     };
-                    
+
                     // Update UI
                     $driverCard.addClass('selected');
                     $('#bookRideBtn').prop('disabled', false);
-                    
+
                     // Update selected driver info
                     $('#selectedDriverInfo').show();
                     $('#driverDetails').html(`
@@ -2760,7 +2750,7 @@ function estimateETA($distance, $traffic = 'normal') {
                             </div>
                         </div>
                     `);
-                    
+
                     // Highlight driver marker
                     const driverMarker = driverMarkers.find(marker => marker.options.driverId == driverId);
                     if (driverMarker) {
@@ -2772,10 +2762,10 @@ function estimateETA($distance, $traffic = 'normal') {
                             popupAnchor: [1, -34],
                             shadowSize: [41, 41]
                         }));
-                        
+
                         // Center map on selected driver
                         map.setView([selectedDriver.lat, selectedDriver.lng], 16);
-                        
+
                         // Show route from user to driver if user location is available
                         if (userLocation) {
                             showRouteToDriver();
@@ -2783,19 +2773,19 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 }
             }
-            
+
             // Global function to select driver from list
             window.selectDriverFromList = function(driverId) {
                 selectDriver(driverId);
             };
-            
+
             // Show route from user to driver
             function showRouteToDriver() {
                 // Remove existing route
                 if (userRouteControl) {
                     map.removeControl(userRouteControl);
                 }
-                
+
                 if (userLocation && selectedDriver) {
                     // Calculate route using Geoapify Routing API
                     calculateRoute(userLocation.lat, userLocation.lng, selectedDriver.lat, selectedDriver.lng)
@@ -2803,17 +2793,17 @@ function estimateETA($distance, $traffic = 'normal') {
                             if (routeData.success) {
                                 // Draw route on map
                                 const routeCoordinates = routeData.route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
-                                
+
                                 userRouteControl = L.polyline(routeCoordinates, {
                                     color: '#4285f4',
                                     weight: 4,
                                     opacity: 0.8
                                 }).addTo(map);
-                                
+
                                 // Display route information
                                 const distance = (routeData.route.properties.distance / 1000).toFixed(1);
                                 const time = Math.round(routeData.route.properties.time / 60);
-                                
+
                                 $('#routeInfo').show();
                                 $('#routeDetails').html(`
                                     <div class="mb-2">
@@ -2827,14 +2817,14 @@ function estimateETA($distance, $traffic = 'normal') {
                         });
                 }
             }
-            
+
             // Show route from driver to destination
             function showRouteToDestination() {
                 // Remove existing route
                 if (destinationRouteControl) {
                     map.removeControl(destinationRouteControl);
                 }
-                
+
                 if (selectedDriver && currentDestinationCoords) {
                     // Calculate route using Geoapify Routing API
                     calculateRoute(selectedDriver.lat, selectedDriver.lng, currentDestinationCoords.lat, currentDestinationCoords.lng)
@@ -2842,18 +2832,18 @@ function estimateETA($distance, $traffic = 'normal') {
                             if (routeData.success) {
                                 // Draw route on map
                                 const routeCoordinates = routeData.route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
-                                
+
                                 destinationRouteControl = L.polyline(routeCoordinates, {
                                     color: '#ff9f43',
                                     weight: 4,
                                     opacity: 0.8,
                                     dashArray: '10, 10'
                                 }).addTo(map);
-                                
+
                                 // Display route information
                                 const distance = (routeData.route.properties.distance / 1000).toFixed(1);
                                 const time = Math.round(routeData.route.properties.time / 60);
-                                
+
                                 $('#routeInfo').show();
                                 $('#routeDetails').append(`
                                     <div>
@@ -2867,7 +2857,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         });
                 }
             }
-            
+
             // Calculate route using Geoapify
             function calculateRoute(startLat, startLng, endLat, endLng) {
                 return new Promise((resolve, reject) => {
@@ -2893,13 +2883,13 @@ function estimateETA($distance, $traffic = 'normal') {
                                     },
                                     properties: response
                                 };
-                                
+
                                 // Create a simple straight line for now (in production, use actual routing)
                                 routeFeature.geometry.coordinates = [
                                     [startLng, startLat],
                                     [endLng, endLat]
                                 ];
-                                
+
                                 resolve({
                                     success: true,
                                     route: routeFeature
@@ -2914,22 +2904,22 @@ function estimateETA($distance, $traffic = 'normal') {
                     });
                 });
             }
-            
+
             // Search for destination
             function searchDestination() {
                 if (hasActiveRide) {
                     alert('You have an active ride. Please complete or cancel your current ride before searching for a new destination.');
                     return;
                 }
-                
+
                 let destination = $('#destinationInput').val().trim();
                 const selectedBarangay = $('#destinationSelect').val();
-                
+
                 if (!destination && !selectedBarangay) {
                     alert('Please enter a destination or select a barangay.');
                     return;
                 }
-                
+
                 // Use selected barangay if no manual input
                 if (!destination && selectedBarangay) {
                     destination = selectedBarangay;
@@ -2941,15 +2931,15 @@ function estimateETA($distance, $traffic = 'normal') {
                         return;
                     }
                 }
-                
+
                 // Show loading
                 $('#loadingSpinner').show();
-                
+
                 // Remove existing destination marker
                 if (destinationMarker) {
                     map.removeLayer(destinationMarker);
                 }
-                
+
                 // Geocode the address using Geoapify
                 $.ajax({
                     url: '',
@@ -2961,14 +2951,14 @@ function estimateETA($distance, $traffic = 'normal') {
                     dataType: 'json',
                     success: function(response) {
                         $('#loadingSpinner').hide();
-                        
+
                         if (response.success) {
                             currentDestination = response.formatted_address;
                             currentDestinationCoords = {
                                 lat: response.lat,
                                 lng: response.lng
                             };
-                            
+
                             showDestinationOnMap(response.formatted_address, currentDestinationCoords);
                         } else {
                             alert('Address not found: ' + response.message);
@@ -2980,24 +2970,24 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 });
             }
-            
+
             // Book a ride
             function bookRide() {
                 if (hasActiveRide) {
                     alert('You have an active ride. Please complete or cancel your current ride before booking a new one.');
                     return;
                 }
-                
+
                 if (!selectedDriver) {
                     alert('Please select a driver first.');
                     return;
                 }
-                
+
                 if (!currentDestination) {
                     alert('Please enter a destination first.');
                     return;
                 }
-                
+
                 // Get passenger's current location
                 let pickupLocation = "Your Current Location";
                 if (userLocation) {
@@ -3015,13 +3005,13 @@ function estimateETA($distance, $traffic = 'normal') {
                     completeBooking(pickupLocation);
                 }
             }
-            
+
             // Complete booking after getting pickup location
             function completeBooking(pickupLocation) {
                 // Calculate total estimated distance and ETA
                 let totalDistance = selectedDriver.distance;
                 let totalETA = selectedDriver.eta;
-                
+
                 if (currentDestinationCoords) {
                     // Estimate additional distance to destination
                     const destDistance = calculateDistance(
@@ -3033,7 +3023,7 @@ function estimateETA($distance, $traffic = 'normal') {
                     totalDistance += destDistance;
                     totalETA += estimateETA(destDistance);
                 }
-                
+
                 // Show booking details in modal
                 $('#bookingDetails').html(`
                     <div class="booking-summary">
@@ -3054,7 +3044,7 @@ function estimateETA($distance, $traffic = 'normal') {
                         </div>
                     </div>
                 `);
-                
+
                 // Set form values
                 $('#bookingDriverId').val(selectedDriver.id);
                 $('#bookingPickupLocation').val(pickupLocation);
@@ -3062,67 +3052,67 @@ function estimateETA($distance, $traffic = 'normal') {
                 $('#bookingFareAmount').val(selectedDriver.price);
                 $('#bookingDistance').val(totalDistance.toFixed(1));
                 $('#bookingETA').val(Math.round(totalETA));
-                
+
                 // Show booking modal
                 const bookingModal = new bootstrap.Modal(document.getElementById('bookingModal'));
                 bookingModal.show();
             }
-            
+
             // Refresh drivers
             function refreshDrivers() {
                 if (hasActiveRide) {
                     alert('You have an active ride. Please complete or cancel your current ride before refreshing drivers.');
                     return;
                 }
-                
+
                 $('#loadingSpinner').show();
-                
+
                 // Reload the page to refresh drivers
                 setTimeout(() => {
                     $('#loadingSpinner').hide();
                     location.reload();
                 }, 1000);
             }
-            
+
             // Calculate distance between two coordinates
             function calculateDistance(lat1, lon1, lat2, lon2) {
                 const earthRadius = 6371;
-                
+
                 const latFrom = deg2rad(lat1);
                 const lonFrom = deg2rad(lon1);
                 const latTo = deg2rad(lat2);
                 const lonTo = deg2rad(lon2);
-                
+
                 const latDelta = latTo - latFrom;
                 const lonDelta = lonTo - lonFrom;
-                
+
                 const angle = 2 * Math.asin(Math.sqrt(Math.pow(Math.sin(latDelta / 2), 2) +
                     Math.cos(latFrom) * Math.cos(latTo) * Math.pow(Math.sin(lonDelta / 2), 2)));
-                
+
                 return angle * earthRadius;
             }
-            
+
             function deg2rad(deg) {
                 return deg * (Math.PI/180);
             }
-            
+
             // Estimate ETA based on distance
             function estimateETA(distance, traffic = 'normal') {
                 let averageSpeed = 30;
-                
+
                 if (traffic == 'heavy') {
                     averageSpeed = 15;
                 } else if (traffic == 'light') {
                     averageSpeed = 40;
                 }
-                
+
                 let hours = distance / averageSpeed;
                 let minutes = Math.round(hours * 60);
                 minutes += Math.round(minutes * 0.2);
-                
+
                 return Math.max(3, minutes);
             }
-            
+
             // Get initials from name
             function getInitials(fname, lname) {
                 if (!fname && !lname) return 'DR';
@@ -3131,12 +3121,12 @@ function estimateETA($distance, $traffic = 'normal') {
                 if (lname) initials += lname.charAt(0).toUpperCase();
                 return initials || 'DR';
             }
-            
+
             // Complete a ride via AJAX
             window.completeRide = function(bookingId) {
                 if (confirm('Are you sure you want to mark this ride as completed?')) {
                     $('#loadingSpinner').show();
-                    
+
                     $.ajax({
                         url: '',
                         type: 'POST',
@@ -3161,22 +3151,22 @@ function estimateETA($distance, $traffic = 'normal') {
                     });
                 }
             };
-            
+
             // Cancel a ride
             window.cancelRide = function(bookingId) {
                 $('#cancelBookingId').val(bookingId);
                 const cancelModal = new bootstrap.Modal(document.getElementById('cancelRideModal'));
                 cancelModal.show();
             };
-            
+
             // Confirm cancel ride
             window.confirmCancelRide = function() {
                 const bookingId = $('#cancelBookingId').val();
-                
+
                 $('#loadingSpinner').show();
                 const cancelModal = bootstrap.Modal.getInstance(document.getElementById('cancelRideModal'));
                 cancelModal.hide();
-                
+
                 // In a real implementation, you would call an AJAX endpoint to cancel the ride
                 // For now, we'll just show a message and reload
                 setTimeout(() => {
@@ -3185,37 +3175,37 @@ function estimateETA($distance, $traffic = 'normal') {
                     location.reload();
                 }, 1500);
             };
-            
+
             // Event Listeners
             $('#searchBtn').on('click', searchDestination);
             $('#refreshBtn').on('click', refreshDrivers);
             $('#bookRideBtn').on('click', bookRide);
-            
+
             // Driver card click event
             $(document).on('click', '.driver-card', function() {
                 const driverId = $(this).data('driver-id');
                 selectDriver(driverId);
             });
-            
+
             // Destination input enter key
             $('#destinationInput').on('keypress', function(e) {
                 if (e.which === 13) {
                     searchDestination();
                 }
             });
-            
+
             // Destination select change
             $('#destinationSelect').on('change', function() {
                 if ($(this).val()) {
                     $('#destinationInput').val($(this).val());
                 }
             });
-            
+
             // Toggle sidebar on mobile
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -3224,17 +3214,17 @@ function estimateETA($distance, $traffic = 'normal') {
                     }
                 }
             });
-            
+
             // Initialize
             getUserLocation();
-            
+
             // Fallback: if location not retrieved in 3 seconds, initialize map
             setTimeout(() => {
                 if (!map) {
                     initMap();
                 }
             }, 3000);
-            
+
             // Show warning if API key is not configured
             if (!geoapifyApiKey || geoapifyApiKey === 'YOUR_GEOAPIFY_API_KEY') {
                 console.warn('Geoapify API key not configured. Please get a free API key from https://www.geoapify.com/');

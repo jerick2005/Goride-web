@@ -1,26 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
+$pdo = db();
 // Function to get report details with user information
 function getReportDetails($pdo, $report_id) {
     $stmt = $pdo->prepare("
@@ -73,12 +55,12 @@ function createPassengerNotification($pdo, $passenger_id, $title, $message, $typ
     if ($stmt->rowCount() === 0) {
         return false; // Table doesn't exist
     }
-    
+
     // Get table columns
     $stmt = $pdo->prepare("SHOW COLUMNS FROM passenger_notifications");
     $stmt->execute();
     $columns = $stmt->fetchAll(PDO::FETCH_COLUMN);
-    
+
     if (in_array('related_report_id', $columns) && $related_report_id !== null) {
         // Insert with related_report_id
         $stmt = $pdo->prepare("
@@ -95,13 +77,6 @@ function createPassengerNotification($pdo, $passenger_id, $title, $message, $typ
         return $stmt->execute([$passenger_id, $title, $message, $type]);
     }
 }
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Notification System
@@ -123,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: reports.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -131,32 +106,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: reports.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
         header("Location: reports.php");
         exit();
     }
-    
+
     // Handle report actions
     if (isset($_POST['update_report_status'])) {
         $report_id = $_POST['report_id'];
         $new_status = $_POST['report_status'];
         $admin_response = $_POST['admin_response'] ?? null;
-        
+
         $stmt = $pdo->prepare("
             UPDATE user_reports 
             SET report_status = ?, admin_response = ?, 
                 resolved_at = ?, resolved_by = ?
             WHERE report_id = ?
         ");
-        
+
         $resolved_at = $new_status === 'resolved' ? date('Y-m-d H:i:s') : null;
         $resolved_by = $new_status === 'resolved' ? $_SESSION['admin_id'] : null;
-        
+
         $stmt->execute([$new_status, $admin_response, $resolved_at, $resolved_by, $report_id]);
-        
+
         // Add action to history
         $stmt = $pdo->prepare("
             INSERT INTO report_actions (report_id, admin_id, action_type, action_details, created_at)
@@ -165,12 +140,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action_type = $new_status === 'resolved' ? 'resolved' : ($new_status === 'dismissed' ? 'dismissed' : 'reviewed');
         $action_details = "Status changed to: " . ucfirst($new_status) . ($admin_response ? " - " . $admin_response : "");
         $stmt->execute([$report_id, $_SESSION['admin_id'], $action_type, $action_details]);
-        
+
         // Create notification for admin
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, ?, NOW())");
         $type = $new_status === 'resolved' ? 'success' : ($new_status === 'dismissed' ? 'warning' : 'info');
         $stmt->execute(["Report Updated", "Report #$report_id status changed to " . ucfirst($new_status), $type]);
-        
+
         // Create notification for passenger
         $stmt = $pdo->prepare("
             SELECT reporter_id, reporter_type 
@@ -179,20 +154,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
         $stmt->execute([$report_id]);
         $report_owner = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         if ($report_owner && $report_owner['reporter_type'] === 'passenger') {
             $notification_title = "Report Status Updated";
             $notification_message = "Your report #$report_id has been " . ucfirst($new_status);
             if ($admin_response) {
                 $notification_message .= ". Admin response: " . substr($admin_response, 0, 100) . (strlen($admin_response) > 100 ? '...' : '');
             }
-            
+
             createPassengerNotification($pdo, $report_owner['reporter_id'], $notification_title, $notification_message, $type, $report_id);
         }
-        
+
         $success_message = "Report status updated successfully!";
     }
-    
+
     // Handle user restriction from report
     if (isset($_POST['restrict_user'])) {
         $report_id = $_POST['report_id'];
@@ -200,15 +175,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $user_type = $_POST['user_type'];
         $restriction_reason = $_POST['restriction_reason'];
         $restriction_duration = $_POST['restriction_duration'];
-        
+
         // Calculate restriction dates
         $restriction_start = date('Y-m-d H:i:s');
         $restriction_end = date('Y-m-d H:i:s', strtotime("+$restriction_duration days"));
-        
+
         // Update user table
         $table = ($user_type === 'passenger') ? 'passengers' : 'drivers';
         $id_field = ($user_type === 'passenger') ? 'passenger_id' : 'driver_id';
-        
+
         $stmt = $pdo->prepare("
             UPDATE $table 
             SET is_restricted = 1, restriction_reason = ?, 
@@ -216,14 +191,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             WHERE $id_field = ?
         ");
         $stmt->execute([$restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id'], $user_id]);
-        
+
         // Add to restriction history
         $stmt = $pdo->prepare("
             INSERT INTO user_restrictions (user_id, user_type, restriction_reason, restriction_start, restriction_end, restricted_by_admin)
             VALUES (?, ?, ?, ?, ?, ?)
         ");
         $stmt->execute([$user_id, $user_type, $restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id']]);
-        
+
         // Add action to report
         $stmt = $pdo->prepare("
             INSERT INTO report_actions (report_id, admin_id, action_type, action_details, created_at)
@@ -231,11 +206,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
         $action_details = "User restricted until " . date('M j, Y', strtotime($restriction_end)) . " - Reason: " . $restriction_reason;
         $stmt->execute([$report_id, $_SESSION['admin_id'], $action_details]);
-        
+
         // Update report status
         $stmt = $pdo->prepare("UPDATE user_reports SET report_status = 'resolved' WHERE report_id = ?");
         $stmt->execute([$report_id]);
-        
+
         // Create notification for passenger
         $stmt = $pdo->prepare("
             SELECT reporter_id, reporter_type 
@@ -244,15 +219,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
         $stmt->execute([$report_id]);
         $report_owner = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         if ($report_owner && $report_owner['reporter_type'] === 'passenger') {
             createPassengerNotification($pdo, $report_owner['reporter_id'], 'User Restricted', 'The driver you reported has been restricted based on your report.', 'success', $report_id);
         }
-        
+
         // Create admin notification
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'warning', NOW())");
         $stmt->execute(["User Restricted", "User has been restricted based on report #$report_id"]);
-        
+
         $success_message = "User restricted successfully and report marked as resolved!";
     }
 }
@@ -1395,15 +1370,15 @@ function getStatusBadgeClass($status) {
             .stats-container {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             .charts-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .report-details-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -1414,46 +1389,46 @@ function getStatusBadgeClass($status) {
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .stats-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .table-header {
                 flex-direction: column;
                 gap: 15px;
                 align-items: stretch;
             }
-            
+
             .report-actions {
                 flex-direction: column;
             }
-            
+
             .filters-form {
                 grid-template-columns: 1fr;
             }
-            
+
             .form-actions {
                 flex-direction: column;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -1469,7 +1444,7 @@ function getStatusBadgeClass($status) {
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -1490,7 +1465,7 @@ function getStatusBadgeClass($status) {
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -1506,7 +1481,7 @@ function getStatusBadgeClass($status) {
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -1515,7 +1490,7 @@ function getStatusBadgeClass($status) {
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -1533,7 +1508,7 @@ function getStatusBadgeClass($status) {
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -1564,7 +1539,7 @@ function getStatusBadgeClass($status) {
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -1596,21 +1571,21 @@ function getStatusBadgeClass($status) {
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Messages -->
             <?php if (isset($success_message)): ?>
                 <div class="alert alert-success">
                     <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1622,7 +1597,7 @@ function getStatusBadgeClass($status) {
                         <p>Total Reports</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon pending">
                         <i class="fas fa-clock"></i>
@@ -1632,7 +1607,7 @@ function getStatusBadgeClass($status) {
                         <p>Pending Reports</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon review">
                         <i class="fas fa-search"></i>
@@ -1642,7 +1617,7 @@ function getStatusBadgeClass($status) {
                         <p>Under Review</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon resolved">
                         <i class="fas fa-check-circle"></i>
@@ -1652,7 +1627,7 @@ function getStatusBadgeClass($status) {
                         <p>Resolved Reports</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon reported-drivers">
                         <i class="fas fa-id-card"></i>
@@ -1662,7 +1637,7 @@ function getStatusBadgeClass($status) {
                         <p>Reported Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon reported-passengers">
                         <i class="fas fa-user-friends"></i>
@@ -1673,7 +1648,7 @@ function getStatusBadgeClass($status) {
                     </div>
                 </div>
             </div>
-            
+
             <!-- Charts Section -->
             <div class="charts-container">
                 <!-- Report Type Distribution -->
@@ -1685,7 +1660,7 @@ function getStatusBadgeClass($status) {
                         <canvas id="reportTypeChart"></canvas>
                     </div>
                 </div>
-                
+
                 <!-- Report Status Distribution -->
                 <div class="chart-card">
                     <div class="chart-header">
@@ -1696,7 +1671,7 @@ function getStatusBadgeClass($status) {
                     </div>
                 </div>
             </div>
-            
+
             <!-- Filters -->
             <div class="filters-container">
                 <div class="filters-header">
@@ -1713,7 +1688,7 @@ function getStatusBadgeClass($status) {
                             <option value="dismissed" <?php echo $status_filter === 'dismissed' ? 'selected' : ''; ?>>Dismissed</option>
                         </select>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="type">Report Type</label>
                         <select id="type" name="type" class="form-control">
@@ -1726,14 +1701,14 @@ function getStatusBadgeClass($status) {
                             <option value="other" <?php echo $type_filter === 'other' ? 'selected' : ''; ?>>Other</option>
                         </select>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="search">Search</label>
                         <input type="text" id="search" name="search" class="form-control" 
                                placeholder="Search by title, description, or user name..." 
                                value="<?php echo htmlspecialchars($search_query); ?>">
                     </div>
-                    
+
                     <div class="form-group">
                         <button type="submit" class="btn btn-primary">
                             <i class="fas fa-filter"></i> Apply Filters
@@ -1744,7 +1719,7 @@ function getStatusBadgeClass($status) {
                     </div>
                 </form>
             </div>
-            
+
             <!-- Reports Table -->
             <div class="reports-table-container">
                 <div class="table-header">
@@ -1753,7 +1728,7 @@ function getStatusBadgeClass($status) {
                         Showing <?php echo count($reports); ?> report<?php echo count($reports) !== 1 ? 's' : ''; ?>
                     </div>
                 </div>
-                
+
                 <?php if (count($reports) > 0): ?>
                     <table>
                         <thead>
@@ -1902,17 +1877,17 @@ function getStatusBadgeClass($status) {
                     <h4><i class="fas fa-exclamation-triangle"></i> User Restriction</h4>
                     <p>Restricted users will not be able to access their account during the restriction period.</p>
                 </div>
-                
+
                 <form method="POST" id="restrictForm">
                     <input type="hidden" name="report_id" id="restrict_report_id">
                     <input type="hidden" name="user_id" id="restrict_user_id">
                     <input type="hidden" name="user_type" id="restrict_user_type">
-                    
+
                     <div class="form-group">
                         <label for="restriction_reason">Restriction Reason *</label>
                         <textarea id="restriction_reason" name="restriction_reason" class="form-control" placeholder="Enter reason for restricting this user..." required></textarea>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="restriction_duration">Restriction Duration *</label>
                         <select id="restriction_duration" name="restriction_duration" class="form-control" required>
@@ -1926,7 +1901,7 @@ function getStatusBadgeClass($status) {
                             <option value="365">Permanent (1 Year)</option>
                         </select>
                     </div>
-                    
+
                     <div class="form-actions">
                         <button type="button" class="btn btn-secondary" onclick="closeRestrictModal()">
                             Cancel
@@ -1966,10 +1941,10 @@ function getStatusBadgeClass($status) {
         function viewReportDetails(reportId) {
             const modal = document.getElementById('reportModal');
             const modalBody = document.getElementById('modalBody');
-            
+
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report details...</div>';
             modal.style.display = 'block';
-            
+
             fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
@@ -1977,7 +1952,7 @@ function getStatusBadgeClass($status) {
                         modalBody.innerHTML = `<div class="alert alert-error">Error: ${data.error}</div>`;
                         return;
                     }
-                    
+
                     displayReportDetails(data);
                 })
                 .catch(error => {
@@ -1988,13 +1963,13 @@ function getStatusBadgeClass($status) {
 
         function displayReportDetails(data) {
             const modalBody = document.getElementById('modalBody');
-            
+
             const formatDate = (dateString) => {
                 if (!dateString) return 'N/A';
                 const date = new Date(dateString);
                 return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
             };
-            
+
             modalBody.innerHTML = `
                 <div class="report-details-grid">
                     <div class="detail-card">
@@ -2008,7 +1983,7 @@ function getStatusBadgeClass($status) {
                             <span class="detail-value">${data.reporter_type ? data.reporter_type.charAt(0).toUpperCase() + data.reporter_type.slice(1) : 'N/A'}</span>
                         </div>
                     </div>
-                    
+
                     <div class="detail-card">
                         <h4><i class="fas fa-user-slash"></i> Reported User</h4>
                         <div class="detail-item">
@@ -2020,7 +1995,7 @@ function getStatusBadgeClass($status) {
                             <span class="detail-value">${data.reported_user_type ? data.reported_user_type.charAt(0).toUpperCase() + data.reported_user_type.slice(1) : 'N/A'}</span>
                         </div>
                     </div>
-                    
+
                     <div class="detail-card">
                         <h4><i class="fas fa-info-circle"></i> Report Details</h4>
                         <div class="detail-item">
@@ -2036,7 +2011,7 @@ function getStatusBadgeClass($status) {
                             <span class="detail-value">${formatDate(data.created_at)}</span>
                         </div>
                     </div>
-                    
+
                     ${data.ride_id ? `
                     <div class="detail-card">
                         <h4><i class="fas fa-car"></i> Ride Information</h4>
@@ -2065,19 +2040,19 @@ function getStatusBadgeClass($status) {
                     </div>
                     ` : ''}
                 </div>
-                
+
                 <div class="report-description">
                     <h4>Report Description</h4>
                     <p>${data.report_description || 'No description provided.'}</p>
                 </div>
-                
+
                 ${data.evidence_image ? `
                 <div class="detail-card">
                     <h4><i class="fas fa-file-image"></i> Evidence</h4>
                     <img src="${data.evidence_image}" alt="Evidence" class="evidence-image" onclick="window.open('${data.evidence_image}', '_blank')" style="cursor: pointer;">
                 </div>
                 ` : ''}
-                
+
                 ${data.admin_response ? `
                 <div class="report-description">
                     <h4>Admin Response</h4>
@@ -2085,7 +2060,7 @@ function getStatusBadgeClass($status) {
                     ${data.resolved_at ? `<p><small><strong>Resolved on:</strong> ${formatDate(data.resolved_at)} ${data.admin_fname ? `by ${data.admin_fname} ${data.admin_lname}` : ''}</small></p>` : ''}
                 </div>
                 ` : ''}
-                
+
                 <div class="actions-history">
                     <h3>Actions History</h3>
                     ${data.actions && data.actions.length > 0 ? 
@@ -2113,10 +2088,10 @@ function getStatusBadgeClass($status) {
         function openReviewModal(reportId) {
             const modal = document.getElementById('reviewModal');
             const modalBody = document.getElementById('reviewModalBody');
-            
+
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading report for review...</div>';
             modal.style.display = 'block';
-            
+
             fetch('report-ajax.php?action=get_report_details&report_id=' + reportId)
                 .then(response => response.json())
                 .then(data => {
@@ -2124,7 +2099,7 @@ function getStatusBadgeClass($status) {
                         modalBody.innerHTML = `<div class="alert alert-error">Error: ${data.error}</div>`;
                         return;
                     }
-                    
+
                     displayReviewForm(data);
                 })
                 .catch(error => {
@@ -2135,11 +2110,11 @@ function getStatusBadgeClass($status) {
 
         function displayReviewForm(data) {
             const modalBody = document.getElementById('reviewModalBody');
-            
+
             modalBody.innerHTML = `
                 <form method="POST" id="updateReportForm">
                     <input type="hidden" name="report_id" value="${data.report_id}">
-                    
+
                     <div class="detail-card">
                         <h4><i class="fas fa-info-circle"></i> Report Summary</h4>
                         <div class="detail-item">
@@ -2155,12 +2130,12 @@ function getStatusBadgeClass($status) {
                             <span class="detail-value">${data.reported_user_name || 'Unknown'}</span>
                         </div>
                     </div>
-                    
+
                     <div class="report-description">
                         <h4>Report Description</h4>
                         <p>${data.report_description || 'No description provided.'}</p>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="report_status">Update Status</label>
                         <select id="report_status" name="report_status" class="form-control" required>
@@ -2169,12 +2144,12 @@ function getStatusBadgeClass($status) {
                             <option value="dismissed" ${data.report_status === 'dismissed' ? 'selected' : ''}>Dismissed</option>
                         </select>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="admin_response">Admin Response</label>
                         <textarea id="admin_response" name="admin_response" class="form-control" placeholder="Enter your response or action taken..." rows="4">${data.admin_response || ''}</textarea>
                     </div>
-                    
+
                     <div class="form-actions">
                         <button type="button" class="btn btn-secondary" onclick="closeReviewModal()">
                             Cancel
@@ -2190,7 +2165,7 @@ function getStatusBadgeClass($status) {
                     </div>
                 </form>
             `;
-            
+
             // Add form submission handler
             const form = document.getElementById('updateReportForm');
             form.addEventListener('submit', function(e) {
@@ -2250,7 +2225,7 @@ function getStatusBadgeClass($status) {
             const reportTypeData = <?php echo json_encode($report_types); ?>;
             const typeLabels = reportTypeData.map(item => getReportTypeLabel(item.report_type));
             const typeCounts = reportTypeData.map(item => item.count);
-            
+
             const typeCtx = document.getElementById('reportTypeChart').getContext('2d');
             new Chart(typeCtx, {
                 type: 'doughnut',
@@ -2280,12 +2255,12 @@ function getStatusBadgeClass($status) {
                     }
                 }
             });
-            
+
             // Report Status Distribution Chart
             const reportStatusData = <?php echo json_encode($report_statuses); ?>;
             const statusLabels = reportStatusData.map(item => item.report_status ? item.report_status.charAt(0).toUpperCase() + item.report_status.slice(1).replace('_', ' ') : 'Unknown');
             const statusCounts = reportStatusData.map(item => item.count);
-            
+
             const statusCtx = document.getElementById('reportStatusChart').getContext('2d');
             new Chart(statusCtx, {
                 type: 'bar',

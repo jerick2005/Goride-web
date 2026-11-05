@@ -1,32 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
+$pdo = db();
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Notification System
@@ -50,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: users.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -58,61 +34,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: users.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
         header("Location: users.php");
         exit();
     }
-    
+
     // Handle user restriction
     if (isset($_POST['restrict_user'])) {
         $user_id = $_POST['user_id'];
         $user_type = $_POST['user_type'];
         $restriction_reason = $_POST['restriction_reason'];
         $restriction_duration = $_POST['restriction_duration'];
-        
+
         // Calculate restriction end date
         $restriction_start = date('Y-m-d H:i:s');
         $restriction_end = date('Y-m-d H:i:s', strtotime("+$restriction_duration days"));
-        
+
         // Update user table
         $table = ($user_type === 'passenger') ? 'passengers' : 'drivers';
         $id_field = ($user_type === 'passenger') ? 'passenger_id' : 'driver_id';
-        
+
         $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 1, restriction_reason = ?, restriction_start = ?, restriction_end = ?, restricted_by_admin = ? WHERE $id_field = ?");
         $stmt->execute([$restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id'], $user_id]);
-        
+
         // Add to restriction history
         $stmt = $pdo->prepare("INSERT INTO user_restrictions (user_id, user_type, restriction_reason, restriction_start, restriction_end, restricted_by_admin) VALUES (?, ?, ?, ?, ?, ?)");
         $stmt->execute([$user_id, $user_type, $restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id']]);
-        
+
         // Create notification
         $user_name = $_POST['user_name'];
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'warning', NOW())");
         $stmt->execute(["User Restricted", "User $user_name has been restricted until " . date('M j, Y', strtotime($restriction_end))]);
-        
+
         $success_message = "User restricted successfully until " . date('M j, Y g:i A', strtotime($restriction_end));
     }
-    
+
     // Handle user unrestriction
     if (isset($_POST['unrestrict_user'])) {
         $user_id = $_POST['user_id'];
         $user_type = $_POST['user_type'];
-        
+
         // Update user table
         $table = ($user_type === 'passenger') ? 'passengers' : 'drivers';
         $id_field = ($user_type === 'passenger') ? 'passenger_id' : 'driver_id';
-        
+
         $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE $id_field = ?");
         $stmt->execute([$user_id]);
-        
+
         // Create notification
         $user_name = $_POST['user_name'];
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'success', NOW())");
         $stmt->execute(["User Unrestricted", "User $user_name has been unrestricted and can now access their account"]);
-        
+
         $success_message = "User restriction removed successfully";
     }
 }
@@ -122,7 +98,7 @@ if (isset($_GET['action']) && isset($_GET['id']) && isset($_GET['type'])) {
     $user_id = $_GET['id'];
     $user_type = $_GET['type'];
     $action = $_GET['action'];
-    
+
     if ($action === 'delete') {
         if ($user_type === 'passenger') {
             $stmt = $pdo->prepare("DELETE FROM passengers WHERE passenger_id = ?");
@@ -131,13 +107,13 @@ if (isset($_GET['action']) && isset($_GET['id']) && isset($_GET['type'])) {
         } elseif ($user_type === 'admin') {
             $stmt = $pdo->prepare("DELETE FROM admins WHERE admin_id = ?");
         }
-        
+
         if (isset($stmt)) {
             $stmt->execute([$user_id]);
             $message = "User deleted successfully";
         }
     }
-    
+
     // Redirect back to the same page to prevent form resubmission
     header("Location: users.php");
     exit();
@@ -148,27 +124,27 @@ try {
     // Get all passengers
     $stmt = $pdo->query("SELECT *, 'passenger' as user_type, passenger_id as id, fname, lname, email, phone, created_at, is_restricted, restriction_reason, restriction_end FROM passengers");
     $passengers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get all drivers
     $stmt = $pdo->query("SELECT *, 'driver' as user_type, driver_id as id, fname, lname, email, phone, created_at, is_restricted, restriction_reason, restriction_end FROM drivers");
     $drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get all admins - Fixed query to handle missing restriction fields
     $stmt = $pdo->query("SELECT *, 'admin' as user_type, admin_id as id, fname, lname, email, phone, created_at, 0 as is_restricted, NULL as restriction_reason, NULL as restriction_end FROM admins WHERE is_active = 1");
     $admins = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Combine all users
     $users = array_merge($passengers, $drivers, $admins);
-    
+
     // Sort by creation date
     usort($users, function($a, $b) {
         return strtotime($b['created_at']) - strtotime($a['created_at']);
     });
-    
+
     // Add display names and format data
     foreach ($users as &$user) {
         $user['display_name'] = $user['fname'] . ' ' . $user['lname'];
-        
+
         // Set status based on user type
         if ($user['user_type'] === 'driver') {
             $user['status'] = $user['online_status'] ? 'active' : 'inactive';
@@ -177,30 +153,30 @@ try {
         } else {
             $user['status'] = 'active'; // Default for passengers
         }
-        
+
         // Add driver-specific info if available
         if ($user['user_type'] === 'driver') {
             $user['license_number'] = $user['license_number'] ?? 'N/A';
             $user['vehicle_type'] = $user['vehicle_type'] ?? 'N/A';
             $user['vehicle_plate'] = $user['vehicle_plate'] ?? 'N/A';
         }
-        
+
         // Check if restriction has expired (only for passengers and drivers)
         if ($user['user_type'] !== 'admin' && $user['is_restricted'] && $user['restriction_end'] && strtotime($user['restriction_end']) < time()) {
             // Auto-remove expired restriction
             $table = ($user['user_type'] === 'passenger') ? 'passengers' : 'drivers';
             $id_field = ($user['user_type'] === 'passenger') ? 'passenger_id' : 'driver_id';
-            
+
             $stmt = $pdo->prepare("UPDATE $table SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE $id_field = ?");
             $stmt->execute([$user['id']]);
-            
+
             $user['is_restricted'] = 0;
             $user['restriction_reason'] = null;
             $user['restriction_end'] = null;
         }
     }
     unset($user);
-    
+
 } catch (PDOException $e) {
     die("Error loading users: " . $e->getMessage());
 }
@@ -222,20 +198,20 @@ try {
     // Restricted users
     $stmt = $pdo->query("SELECT COUNT(*) as total FROM passengers WHERE is_restricted = 1");
     $restricted_passengers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
-    
+
     $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE is_restricted = 1");
     $restricted_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
-    
+
     $restricted_users = $restricted_passengers + $restricted_drivers;
 
     // Total users
     $total_users = $total_passengers + $total_drivers + $total_admins;
-    
+
     // Active users (drivers online + all passengers/admins considered active)
     $stmt = $pdo->query("SELECT COUNT(*) as total FROM drivers WHERE online_status = 1 AND is_restricted = 0");
     $active_drivers = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
     $active_users = $total_passengers + $active_drivers + $total_admins;
-    
+
 } catch (PDOException $e) {
     $total_users = $active_users = $total_drivers = $total_passengers = $total_admins = $restricted_users = 0;
     error_log("Error loading statistics: " . $e->getMessage());
@@ -1043,7 +1019,7 @@ try {
             .stats-container {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -1054,42 +1030,42 @@ try {
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .stats-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .table-header {
                 flex-direction: column;
                 gap: 15px;
                 align-items: stretch;
             }
-            
+
             .search-box {
                 width: 100%;
             }
-            
+
             .action-buttons {
                 flex-direction: column;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -1105,7 +1081,7 @@ try {
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -1126,7 +1102,7 @@ try {
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -1142,7 +1118,7 @@ try {
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -1151,7 +1127,7 @@ try {
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -1169,7 +1145,7 @@ try {
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -1200,7 +1176,7 @@ try {
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -1232,27 +1208,27 @@ try {
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Messages -->
             <?php if (isset($success_message)): ?>
                 <div class="alert alert-success">
                     <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <?php if (isset($error_message)): ?>
                 <div class="alert alert-error">
                     <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1264,7 +1240,7 @@ try {
                         <p>Total Users</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon active-users">
                         <i class="fas fa-user-check"></i>
@@ -1274,7 +1250,7 @@ try {
                         <p>Active Users</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon drivers">
                         <i class="fas fa-id-card"></i>
@@ -1284,7 +1260,7 @@ try {
                         <p>Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon passengers">
                         <i class="fas fa-user-friends"></i>
@@ -1294,7 +1270,7 @@ try {
                         <p>Passengers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon admins">
                         <i class="fas fa-user-shield"></i>
@@ -1304,7 +1280,7 @@ try {
                         <p>Admins</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon restricted">
                         <i class="fas fa-user-slash"></i>
@@ -1315,7 +1291,7 @@ try {
                     </div>
                 </div>
             </div>
-            
+
             <!-- Users Table -->
             <div class="table-container">
                 <div class="table-header">
@@ -1325,7 +1301,7 @@ try {
                         <input type="text" id="searchInput" placeholder="Search users...">
                     </div>
                 </div>
-                
+
                 <table>
                     <thead>
                         <tr>
@@ -1407,11 +1383,11 @@ try {
                                             </button>
                                         <?php endif; ?>
                                     <?php endif; ?>
-                                    
+
                                     <button class="btn btn-edit" title="Edit User">
                                         <i class="fas fa-edit"></i>
                                     </button>
-                                    
+
                                     <?php if ($user['user_type'] !== 'admin' || $user['id'] != $_SESSION['admin_id']): ?>
                                         <button class="btn btn-delete" 
                                                 onclick="deleteUser(<?php echo $user['id']; ?>, '<?php echo $user['user_type']; ?>')"
@@ -1449,17 +1425,17 @@ try {
                         <li>A restriction modal will appear when they try to login</li>
                     </ul>
                 </div>
-                
+
                 <form method="POST" id="restrictForm">
                     <input type="hidden" name="user_id" id="restrict_user_id">
                     <input type="hidden" name="user_type" id="restrict_user_type">
                     <input type="hidden" name="user_name" id="restrict_user_name">
-                    
+
                     <div class="form-group">
                         <label for="restriction_reason">Restriction Reason *</label>
                         <textarea id="restriction_reason" name="restriction_reason" class="form-control" placeholder="Enter reason for restricting this user..." required></textarea>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="restriction_duration">Restriction Duration *</label>
                         <select id="restriction_duration" name="restriction_duration" class="form-control" required>
@@ -1473,7 +1449,7 @@ try {
                             <option value="365">Permanent (1 Year)</option>
                         </select>
                     </div>
-                    
+
                     <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 25px;">
                         <button type="button" class="btn" onclick="closeRestrictModal()" style="background: var(--gray-light); color: var(--gray);">
                             Cancel
@@ -1521,7 +1497,7 @@ try {
             document.getElementById('restrict_user_type').value = userType;
             document.getElementById('restrict_user_name').value = userName;
             document.getElementById('restrictModal').style.display = 'block';
-            
+
             // Update modal header to show which user is being restricted
             document.querySelector('#restrictModal .modal-header h2').textContent = `Restrict User: ${userName}`;
         }
@@ -1543,7 +1519,7 @@ try {
         document.getElementById('searchInput').addEventListener('input', function(e) {
             const searchTerm = e.target.value.toLowerCase();
             const rows = document.querySelectorAll('tbody tr');
-            
+
             rows.forEach(row => {
                 const text = row.textContent.toLowerCase();
                 row.style.display = text.includes(searchTerm) ? '' : 'none';

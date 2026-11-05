@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_passenger();
 
-// Check if user is logged in
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'passenger') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $success_message = '';
@@ -21,19 +11,19 @@ $unread_notifications_count = 0;
 $recent_notifications = [];
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get passenger information
     $stmt = $conn->prepare("SELECT * FROM passengers WHERE passenger_id = :passenger_id");
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $passenger_info = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$passenger_info) {
         throw new Exception("Passenger information not found.");
     }
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -44,7 +34,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $unread_notifications_count = $stmt->fetch(PDO::FETCH_ASSOC)['count'];
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -56,7 +46,7 @@ try {
     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -66,7 +56,7 @@ try {
             header("Location: settings.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE passenger_notifications SET is_read = 1 WHERE id = :id AND passenger_id = :passenger_id");
@@ -76,7 +66,7 @@ try {
             header("Location: settings.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM passenger_notifications WHERE passenger_id = :passenger_id");
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
@@ -85,7 +75,7 @@ try {
             exit();
         }
     }
-    
+
     // Process form submission
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['current_password']) || isset($_POST['notifications']))) {
         $current_password = $_POST['current_password'] ?? '';
@@ -95,7 +85,7 @@ try {
         $promotional_emails = $_POST['promotional_emails'] ?? '0';
         $sms_alerts = $_POST['sms_alerts'] ?? '0';
         $dark_mode = $_POST['dark_mode'] ?? '0';
-        
+
         // Handle password change if provided
         if (!empty($current_password) || !empty($new_password) || !empty($confirm_password)) {
             if (empty($current_password) || empty($new_password) || empty($confirm_password)) {
@@ -113,12 +103,12 @@ try {
                     $stmt = $conn->prepare("UPDATE passengers SET password = :password WHERE passenger_id = :passenger_id");
                     $stmt->bindParam(':password', $hashed_password);
                     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-                    
+
                     if ($stmt->execute()) {
                         $success_message = "Password updated successfully!";
                         // Clear password fields after successful update
                         $current_password = $new_password = $confirm_password = '';
-                        
+
                         // Update the passenger_info array with new password to maintain session
                         $passenger_info['password'] = $hashed_password;
                     } else {
@@ -130,12 +120,12 @@ try {
                     $stmt = $conn->prepare("UPDATE passengers SET password = :password WHERE passenger_id = :passenger_id");
                     $stmt->bindParam(':password', $hashed_password);
                     $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
-                    
+
                     if ($stmt->execute()) {
                         $success_message = "Password updated successfully! Your password has been securely hashed.";
                         // Clear password fields after successful update
                         $current_password = $new_password = $confirm_password = '';
-                        
+
                         // Update the passenger_info array with new password to maintain session
                         $passenger_info['password'] = $hashed_password;
                     } else {
@@ -146,7 +136,7 @@ try {
                 }
             }
         }
-        
+
         // Update dark mode preference
         if (empty($error_message)) {
             // Store dark mode preference in database (you'll need to add this column to your passengers table)
@@ -158,13 +148,13 @@ try {
             $stmt->bindParam(':passenger_id', $_SESSION['user_id']);
             $stmt->execute();
             */
-            
+
             if (empty($success_message)) {
                 $success_message = "Settings updated successfully!";
             }
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -206,7 +196,7 @@ function getInitials($fname, $lname) {
             --card-radius: 16px;
             --element-radius: 12px;
             --transition: all 0.3s ease;
-            
+
             /* Dark mode variables */
             --bg-dark: #0f1419;
             --bg-card-dark: #1e2328;
@@ -215,14 +205,14 @@ function getInitials($fname, $lname) {
             --text-muted-dark: #a0a4a8;
             --border-dark: #2a2f35;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -230,108 +220,108 @@ function getInitials($fname, $lname) {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         /* Dark Mode Styles */
         body.dark-mode {
             background-color: var(--bg-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .main-content {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .settings-card {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .form-control {
             background-color: var(--bg-dark);
             border-color: var(--border-dark);
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .form-control:focus {
             background-color: var(--bg-dark);
             border-color: var(--primary);
             color: var(--text-dark-mode);
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         body.dark-mode .form-control:read-only {
             background-color: var(--bg-card-dark);
         }
-        
+
         body.dark-mode .text-muted {
             color: var(--text-muted-dark) !important;
         }
-        
+
         body.dark-mode .toggle-label:hover {
             background-color: var(--bg-dark);
         }
-        
+
         body.dark-mode .alert-success {
             background-color: #0d3b1e;
             color: #4ade80;
             border: 1px solid #14532d;
         }
-        
+
         body.dark-mode .alert-danger {
             background-color: #431318;
             color: #f87171;
             border: 1px solid #7f1d1d;
         }
-        
+
         body.dark-mode .btn-cancel {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .btn-cancel:hover {
             background-color: var(--border-dark);
         }
-        
+
         body.dark-mode .btn-outline-danger {
             border-color: #dc3545;
             color: #dc3545;
         }
-        
+
         body.dark-mode .btn-outline-danger:hover {
             background-color: #dc3545;
             color: white;
         }
-        
+
         body.dark-mode .btn-outline-warning {
             border-color: #ffc107;
             color: #ffc107;
         }
-        
+
         body.dark-mode .btn-outline-warning:hover {
             background-color: #ffc107;
             color: var(--bg-dark);
         }
-        
+
         body.dark-mode .modal-content {
             background-color: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .modal-header {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .modal-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         body.dark-mode .sidebar {
             background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         /* Notification Button Styles (Added from report.php) */
         .notification-btn {
             position: absolute;
@@ -350,12 +340,12 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -371,7 +361,7 @@ function getInitials($fname, $lname) {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel Styles (Added from report.php) */
         .notification-panel {
             position: absolute;
@@ -388,11 +378,11 @@ function getInitials($fname, $lname) {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -402,18 +392,18 @@ function getInitials($fname, $lname) {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -428,18 +418,18 @@ function getInitials($fname, $lname) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -449,15 +439,15 @@ function getInitials($fname, $lname) {
             cursor: pointer;
             position: relative;
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -467,7 +457,7 @@ function getInitials($fname, $lname) {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -477,41 +467,41 @@ function getInitials($fname, $lname) {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         .notification-message {
             color: var(--gray);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--gray);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -519,73 +509,73 @@ function getInitials($fname, $lname) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--gray);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Dark mode styles for notifications */
         body.dark-mode .notification-btn {
             background: var(--bg-card-dark);
             color: var(--text-dark-mode);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-badge {
             background: #dc3545;
             color: white;
         }
-        
+
         body.dark-mode .notification-panel {
             background: var(--bg-card-dark);
             border: 1px solid var(--border-dark);
         }
-        
+
         body.dark-mode .notification-header {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         body.dark-mode .notification-item {
             border-bottom-color: var(--border-dark);
         }
-        
+
         body.dark-mode .notification-item:hover {
             background: var(--bg-dark);
         }
-        
+
         body.dark-mode .notification-item.unread {
             background: rgba(59, 130, 246, 0.1);
         }
-        
+
         body.dark-mode .notification-title {
             color: var(--text-dark-mode);
         }
-        
+
         body.dark-mode .notification-message {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-time {
             color: var(--text-muted-dark);
         }
-        
+
         body.dark-mode .notification-footer {
             border-top-color: var(--border-dark);
         }
-        
+
         /* FIXED: Non-scrollable Sidebar Styles - Made consistent with other pages */
         .sidebar {
             width: var(--sidebar-width);
@@ -599,33 +589,33 @@ function getInitials($fname, $lname) {
             box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             flex-shrink: 0; /* Prevent shrinking */
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -641,44 +631,44 @@ function getInitials($fname, $lname) {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .user-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             flex: 1;
             display: flex;
             flex-direction: column;
             overflow: hidden; /* Prevents scrolling */
         }
-        
+
         .nav-main {
             flex: 1;
             overflow-y: auto; /* Allow scrolling only in nav area if needed */
             min-height: 0; /* Important for flex scrolling */
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -689,27 +679,27 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
             flex-shrink: 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
@@ -717,7 +707,7 @@ function getInitials($fname, $lname) {
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             margin-top: auto;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -726,7 +716,7 @@ function getInitials($fname, $lname) {
             transition: var(--transition);
             min-height: 100vh;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -738,7 +728,7 @@ function getInitials($fname, $lname) {
             position: relative;
             overflow: hidden;
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -749,7 +739,7 @@ function getInitials($fname, $lname) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -760,7 +750,7 @@ function getInitials($fname, $lname) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -769,7 +759,7 @@ function getInitials($fname, $lname) {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -778,7 +768,7 @@ function getInitials($fname, $lname) {
             z-index: 1;
             max-width: 600px;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -789,11 +779,11 @@ function getInitials($fname, $lname) {
             font-size: 0.9rem;
             backdrop-filter: blur(4px);
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
         }
-        
+
         /* Settings Styles */
         .settings-card {
             background: white;
@@ -803,27 +793,27 @@ function getInitials($fname, $lname) {
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         .settings-card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         .settings-section {
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 1px solid var(--gray);
         }
-        
+
         body.dark-mode .settings-section {
             border-bottom-color: var(--border-dark);
         }
-        
+
         .settings-section:last-child {
             margin-bottom: 0;
             padding-bottom: 0;
             border-bottom: none;
         }
-        
+
         .settings-section h3 {
             font-weight: 600;
             margin-bottom: 20px;
@@ -832,31 +822,31 @@ function getInitials($fname, $lname) {
             display: flex;
             align-items: center;
         }
-        
+
         body.dark-mode .settings-section h3 {
             color: var(--text-dark-mode);
         }
-        
+
         .settings-section h3 i {
             margin-right: 10px;
             color: var(--primary);
         }
-        
+
         .form-group {
             margin-bottom: 20px;
         }
-        
+
         .form-label {
             font-weight: 600;
             margin-bottom: 8px;
             display: block;
             color: var(--dark);
         }
-        
+
         body.dark-mode .form-label {
             color: var(--text-dark-mode);
         }
-        
+
         .form-control {
             width: 100%;
             padding: 12px 15px;
@@ -865,13 +855,13 @@ function getInitials($fname, $lname) {
             font-size: 1rem;
             transition: var(--transition);
         }
-        
+
         .form-control:focus {
             border-color: var(--primary);
             outline: none;
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.2);
         }
-        
+
         /* Toggle Switch */
         .toggle-label {
             display: flex;
@@ -882,24 +872,24 @@ function getInitials($fname, $lname) {
             border-radius: var(--element-radius);
             transition: var(--transition);
         }
-        
+
         .toggle-label:hover {
             background-color: #f8f9fa;
         }
-        
+
         .toggle-switch {
             position: relative;
             display: inline-block;
             width: 60px;
             height: 30px;
         }
-        
+
         .toggle-switch input {
             opacity: 0;
             width: 0;
             height: 0;
         }
-        
+
         .slider {
             position: absolute;
             cursor: pointer;
@@ -911,7 +901,7 @@ function getInitials($fname, $lname) {
             transition: .4s;
             border-radius: 34px;
         }
-        
+
         .slider:before {
             position: absolute;
             content: "";
@@ -923,15 +913,15 @@ function getInitials($fname, $lname) {
             transition: .4s;
             border-radius: 50%;
         }
-        
+
         input:checked + .slider {
             background-color: var(--primary);
         }
-        
+
         input:checked + .slider:before {
             transform: translateX(30px);
         }
-        
+
         /* Dark Mode Toggle */
         .dark-mode-toggle {
             display: flex;
@@ -944,35 +934,35 @@ function getInitials($fname, $lname) {
             color: white;
             transition: var(--transition);
         }
-        
+
         .dark-mode-toggle:hover {
             transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
         }
-        
+
         .dark-mode-info {
             display: flex;
             align-items: center;
         }
-        
+
         .dark-mode-icon {
             font-size: 1.5rem;
             margin-right: 12px;
             color: var(--secondary);
         }
-        
+
         .dark-mode-text h4 {
             margin: 0;
             font-weight: 600;
             font-size: 1.1rem;
         }
-        
+
         .dark-mode-text p {
             margin: 0;
             font-size: 0.9rem;
             opacity: 0.9;
         }
-        
+
         /* Alert Styles */
         .alert {
             border-radius: var(--element-radius);
@@ -980,34 +970,34 @@ function getInitials($fname, $lname) {
             padding: 15px 20px;
             margin-bottom: 20px;
         }
-        
+
         .alert-success {
             background-color: #d4edda;
             color: #155724;
         }
-        
+
         .alert-danger {
             background-color: #f8d7da;
             color: #721c24;
         }
-        
+
         /* Modal Styles */
         .modal-content {
             border-radius: var(--card-radius);
             box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
         }
-        
+
         .modal-header {
             background-color: var(--primary);
             color: white;
             border-top-left-radius: var(--card-radius);
             border-top-right-radius: var(--card-radius);
         }
-        
+
         .modal-footer {
             border-top: 1px solid rgba(0, 0, 0, 0.1);
         }
-        
+
         .btn-cancel {
             background-color: var(--light);
             color: var(--text-dark);
@@ -1017,11 +1007,11 @@ function getInitials($fname, $lname) {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-cancel:hover {
             background-color: var(--gray);
         }
-        
+
         .btn-logout {
             background-color: var(--primary);
             color: white;
@@ -1031,32 +1021,32 @@ function getInitials($fname, $lname) {
             font-weight: 500;
             transition: var(--transition);
         }
-        
+
         .btn-logout:hover {
             background-color: var(--primary-dark);
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1071,44 +1061,44 @@ function getInitials($fname, $lname) {
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
                 transition: var(--transition);
             }
-            
+
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-            
+
             /* Notification panel responsive */
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header p {
                 font-size: 1rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1123,7 +1113,7 @@ function getInitials($fname, $lname) {
             <h2>GoRide</h2>
             <p>Passenger Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($passenger_info['profile_image'])): ?>
@@ -1135,7 +1125,7 @@ function getInitials($fname, $lname) {
             <h4><?php echo htmlspecialchars($passenger_info['fname'] . ' ' . $passenger_info['lname']); ?></h4>
             <p>"A journey is best measured in friends rather than miles"</p>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1164,9 +1154,9 @@ function getInitials($fname, $lname) {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link active">
                     <i class="fas fa-cog"></i> Settings
@@ -1182,7 +1172,7 @@ function getInitials($fname, $lname) {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1194,7 +1184,7 @@ function getInitials($fname, $lname) {
         <button id="sidebarToggle" class="btn">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button (Added from report.php) -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1202,7 +1192,7 @@ function getInitials($fname, $lname) {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel (Added from report.php) -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1220,7 +1210,7 @@ function getInitials($fname, $lname) {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1251,7 +1241,7 @@ function getInitials($fname, $lname) {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1283,12 +1273,12 @@ function getInitials($fname, $lname) {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="#" class="view-all-btn" onclick="return false;">View All Notifications</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1>Settings</h1>
@@ -1297,7 +1287,7 @@ function getInitials($fname, $lname) {
                 <i class="fas fa-shield-alt"></i> Your privacy is protected
             </div>
         </div>
-        
+
         <!-- Success/Error Messages -->
         <?php if (!empty($success_message)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1305,54 +1295,54 @@ function getInitials($fname, $lname) {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error_message)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error_message; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <form method="POST" action="">
             <div class="settings-card">
                 <div class="settings-section">
                     <h3><i class="fas fa-user-cog"></i> Account Settings</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Email Address</label>
                         <input type="email" class="form-control" value="<?php echo htmlspecialchars($passenger_info['email']); ?>" readonly>
                         <small class="text-muted">Contact support to change your email address</small>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Phone Number</label>
                         <input type="tel" class="form-control" value="<?php echo !empty($passenger_info['phone']) ? htmlspecialchars($passenger_info['phone']) : 'Not provided'; ?>" readonly>
                         <small class="text-muted">Update your phone number in your profile</small>
                     </div>
                 </div>
-                
+
                 <div class="settings-section">
                     <h3><i class="fas fa-lock"></i> Change Password</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Current Password</label>
                         <input type="password" class="form-control" name="current_password" placeholder="Enter current password" value="<?php echo isset($_POST['current_password']) ? htmlspecialchars($_POST['current_password']) : ''; ?>">
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">New Password</label>
                         <input type="password" class="form-control" name="new_password" placeholder="Enter new password (min. 6 characters)" value="<?php echo isset($_POST['new_password']) ? htmlspecialchars($_POST['new_password']) : ''; ?>">
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Confirm New Password</label>
                         <input type="password" class="form-control" name="confirm_password" placeholder="Confirm new password" value="<?php echo isset($_POST['confirm_password']) ? htmlspecialchars($_POST['confirm_password']) : ''; ?>">
                     </div>
                 </div>
-                
+
                 <div class="settings-section">
                     <h3><i class="fas fa-bell"></i> Notification Preferences</h3>
-                    
+
                     <div class="toggle-label">
                         <span>Ride Notifications</span>
                         <label class="toggle-switch">
@@ -1360,7 +1350,7 @@ function getInitials($fname, $lname) {
                             <span class="slider"></span>
                         </label>
                     </div>
-                    
+
                     <div class="toggle-label">
                         <span>Promotional Emails</span>
                         <label class="toggle-switch">
@@ -1368,7 +1358,7 @@ function getInitials($fname, $lname) {
                             <span class="slider"></span>
                         </label>
                     </div>
-                    
+
                     <div class="toggle-label">
                         <span>SMS Alerts</span>
                         <label class="toggle-switch">
@@ -1377,10 +1367,10 @@ function getInitials($fname, $lname) {
                         </label>
                     </div>
                 </div>
-                
+
                 <div class="settings-section">
                     <h3><i class="fas fa-palette"></i> Appearance</h3>
-                    
+
                     <div class="dark-mode-toggle">
                         <div class="dark-mode-info">
                             <div class="dark-mode-icon">
@@ -1397,10 +1387,10 @@ function getInitials($fname, $lname) {
                         </label>
                     </div>
                 </div>
-                
+
                 <div class="settings-section">
                     <h3><i class="fas fa-shield-alt"></i> Privacy & Security</h3>
-                    
+
                     <div class="toggle-label">
                         <span>Share Ride History for Research</span>
                         <label class="toggle-switch">
@@ -1408,7 +1398,7 @@ function getInitials($fname, $lname) {
                             <span class="slider"></span>
                         </label>
                     </div>
-                    
+
                     <div class="toggle-label">
                         <span>Show Profile to Other Riders</span>
                         <label class="toggle-switch">
@@ -1416,7 +1406,7 @@ function getInitials($fname, $lname) {
                             <span class="slider"></span>
                         </label>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Auto-logout After Inactivity</label>
                         <select class="form-control" name="auto_logout">
@@ -1428,10 +1418,10 @@ function getInitials($fname, $lname) {
                         </select>
                     </div>
                 </div>
-                
+
                 <div class="settings-section">
                     <h3><i class="fas fa-language"></i> Language & Region</h3>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Language</label>
                         <select class="form-control" name="language">
@@ -1441,7 +1431,7 @@ function getInitials($fname, $lname) {
                             <option value="de" <?php echo (isset($_POST['language']) && $_POST['language'] == 'de') ? 'selected' : ''; ?>>German</option>
                         </select>
                     </div>
-                    
+
                     <div class="form-group">
                         <label class="form-label">Currency</label>
                         <select class="form-control" name="currency">
@@ -1452,17 +1442,17 @@ function getInitials($fname, $lname) {
                         </select>
                     </div>
                 </div>
-                
+
                 <button type="submit" class="btn btn-logout">Save Settings</button>
             </div>
         </form>
-        
+
         <!-- Danger Zone Card -->
         <div class="settings-card" style="border-left: 4px solid #dc3545;">
             <div class="settings-section">
                 <h3><i class="fas fa-exclamation-triangle text-danger"></i> Danger Zone</h3>
                 <p class="text-muted mb-4">These actions are irreversible. Please proceed with caution.</p>
-                
+
                 <div class="d-grid gap-2 d-md-flex justify-content-md-start">
                     <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteAccountModal">
                         <i class="fas fa-trash me-2"></i> Delete Account
@@ -1530,7 +1520,7 @@ function getInitials($fname, $lname) {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1539,12 +1529,12 @@ function getInitials($fname, $lname) {
                     }
                 }
             });
-            
+
             // Auto-dismiss alerts after 5 seconds
             setTimeout(function() {
                 $('.alert').alert('close');
             }, 5000);
-            
+
             // Delete account confirmation
             $('#deleteConfirmation').on('input', function() {
                 if ($(this).val().toUpperCase() === 'DELETE') {
@@ -1553,25 +1543,25 @@ function getInitials($fname, $lname) {
                     $('#confirmDelete').prop('disabled', true);
                 }
             });
-            
+
             $('#confirmDelete').on('click', function() {
                 alert('Account deletion functionality would be implemented here. In a real application, this would permanently delete your account.');
                 $('#deleteAccountModal').modal('hide');
             });
-            
+
             // Dark Mode Toggle Functionality
             const darkModeToggle = $('#darkModeToggle');
             const body = $('body');
-            
+
             // Check for saved dark mode preference
             const isDarkMode = localStorage.getItem('darkMode') === 'true';
-            
+
             // Apply dark mode if previously enabled
             if (isDarkMode) {
                 body.addClass('dark-mode');
                 darkModeToggle.prop('checked', true);
             }
-            
+
             // Toggle dark mode
             darkModeToggle.on('change', function() {
                 if ($(this).is(':checked')) {
@@ -1582,13 +1572,13 @@ function getInitials($fname, $lname) {
                     localStorage.setItem('darkMode', 'false');
                 }
             });
-            
+
             // Apply dark mode to form if it was previously selected
             <?php if (isset($_POST['dark_mode']) && $_POST['dark_mode'] == '1'): ?>
                 body.addClass('dark-mode');
             <?php endif; ?>
         });
-        
+
         // Notification Panel Toggle (Added from report.php)
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');

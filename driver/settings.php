@@ -1,17 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_driver();
 
-// Check if user is logged in and is a driver
-if (!isset($_SESSION['user_id']) || !isset($_SESSION['user_type']) || $_SESSION['user_type'] !== 'driver') {
-    header("Location: index.php");
-    exit();
-}
-
-// Database configuration
-$db_host = 'localhost';
-$db_name = 'goride';
-$db_user = 'root';
-$db_pass = '';
 
 // Initialize variables
 $success_message = '';
@@ -34,22 +24,22 @@ $driver_settings = [
 ];
 
 try {
-    $conn = new PDO("mysql:host=$db_host;dbname=$db_name", $db_user, $db_pass);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    
+    $conn = db();
+
+
     // Get driver information
     $stmt = $conn->prepare("SELECT * FROM drivers WHERE driver_id = :driver_id");
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $driver = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$driver) {
         throw new Exception("Driver information not found.");
     }
-    
+
     // Get the current online status
     $online_status = $driver['online_status'] ?? 0;
-    
+
     // Create notifications table if it doesn't exist
     $conn->exec("
         CREATE TABLE IF NOT EXISTS driver_notifications (
@@ -66,7 +56,7 @@ try {
             FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
         )
     ");
-    
+
     // Create driver_preferences table if it doesn't exist
     $conn->exec("
         CREATE TABLE IF NOT EXISTS driver_preferences (
@@ -81,13 +71,13 @@ try {
             FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
         )
     ");
-    
+
     // Get driver preferences from database
     $stmt = $conn->prepare("SELECT preference_name, preference_value FROM driver_preferences WHERE driver_id = :driver_id");
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $db_preferences = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
-    
+
     // Override default settings with database values if they exist
     foreach ($driver_settings as $key => $value) {
         if (isset($db_preferences[$key])) {
@@ -99,7 +89,7 @@ try {
             }
         }
     }
-    
+
     // Get unread notifications count
     $stmt = $conn->prepare("
         SELECT COUNT(*) as count 
@@ -111,7 +101,7 @@ try {
     $stmt->execute();
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
     $unread_notifications_count = $result ? $result['count'] : 0;
-    
+
     // Get recent notifications
     $stmt = $conn->prepare("
         SELECT * 
@@ -123,7 +113,7 @@ try {
     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
     $stmt->execute();
     $recent_notifications = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Handle notification actions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['mark_all_read'])) {
@@ -133,7 +123,7 @@ try {
             header("Location: settings.php");
             exit();
         }
-        
+
         if (isset($_POST['mark_as_read'])) {
             $notification_id = $_POST['notification_id'];
             $stmt = $conn->prepare("UPDATE driver_notifications SET is_read = 1 WHERE id = :id AND driver_id = :driver_id");
@@ -143,7 +133,7 @@ try {
             header("Location: settings.php");
             exit();
         }
-        
+
         if (isset($_POST['clear_all_notifications'])) {
             $stmt = $conn->prepare("DELETE FROM driver_notifications WHERE driver_id = :driver_id");
             $stmt->bindParam(':driver_id', $_SESSION['user_id']);
@@ -152,7 +142,7 @@ try {
             exit();
         }
     }
-    
+
     // Process form submissions
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_POST['update_password'])) {
@@ -160,7 +150,7 @@ try {
             $current_password = $_POST['current_password'] ?? '';
             $new_password = $_POST['new_password'] ?? '';
             $confirm_password = $_POST['confirm_password'] ?? '';
-            
+
             if (empty($current_password) || empty($new_password) || empty($confirm_password)) {
                 $error_message = "Please fill in all password fields.";
             } elseif ($new_password !== $confirm_password) {
@@ -176,10 +166,10 @@ try {
                     ");
                     $stmt->bindParam(':password', $hashed_password);
                     $stmt->bindParam(':driver_id', $_SESSION['user_id']);
-                    
+
                     if ($stmt->execute()) {
                         $success_message = "Password updated successfully!";
-                        
+
                         // Create notification
                         $notification_message = "Your password has been updated successfully.";
                         $stmt = $conn->prepare("
@@ -197,18 +187,18 @@ try {
                 }
             }
         }
-        
+
         if (isset($_POST['update_preferences'])) {
             // Update driver preferences
             $updated_count = 0;
-            
+
             // Update boolean preferences
             $boolean_preferences = ['notifications_enabled', 'email_notifications', 'sms_notifications', 
                                    'auto_accept_rides', 'show_traffic_info', 'privacy_mode', 'dark_mode'];
-            
+
             foreach ($boolean_preferences as $pref) {
                 $value = isset($_POST[$pref]) ? '1' : '0';
-                
+
                 $stmt = $conn->prepare("
                     INSERT INTO driver_preferences (driver_id, preference_name, preference_value)
                     VALUES (:driver_id, :preference_name, :preference_value)
@@ -219,13 +209,13 @@ try {
                 $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                 $stmt->bindParam(':preference_name', $pref);
                 $stmt->bindParam(':preference_value', $value);
-                
+
                 if ($stmt->execute()) {
                     $driver_settings[$pref] = ($value === '1');
                     $updated_count++;
                 }
             }
-            
+
             // Update language preference
             if (isset($_POST['language'])) {
                 $language = $_POST['language'];
@@ -238,13 +228,13 @@ try {
                 ");
                 $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                 $stmt->bindParam(':preference_value', $language);
-                
+
                 if ($stmt->execute()) {
                     $driver_settings['language'] = $language;
                     $updated_count++;
                 }
             }
-            
+
             // Update timezone preference
             if (isset($_POST['timezone'])) {
                 $timezone = $_POST['timezone'];
@@ -257,16 +247,16 @@ try {
                 ");
                 $stmt->bindParam(':driver_id', $_SESSION['user_id']);
                 $stmt->bindParam(':preference_value', $timezone);
-                
+
                 if ($stmt->execute()) {
                     $driver_settings['timezone'] = $timezone;
                     $updated_count++;
                 }
             }
-            
+
             if ($updated_count > 0) {
                 $success_message = "Preferences updated successfully!";
-                
+
                 // Create notification
                 $notification_message = "Your preferences have been updated successfully.";
                 $stmt = $conn->prepare("
@@ -279,7 +269,7 @@ try {
             }
         }
     }
-    
+
 } catch (PDOException $e) {
     $error_message = "Database error: " . $e->getMessage();
 } catch (Exception $e) {
@@ -330,7 +320,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             --element-radius: 12px;
             --transition: all 0.3s ease;
         }
-        
+
         /* Dark mode variables */
         body.dark-mode {
             --primary: #5e97f6;
@@ -346,14 +336,14 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             --sidebar-bg: #1e293b;
             --card-bg: #1e293b;
         }
-        
+
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
             font-family: 'Poppins', sans-serif;
         }
-        
+
         body {
             background-color: #f5f7fb;
             display: flex;
@@ -361,11 +351,11 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             color: var(--text-dark);
             transition: var(--transition);
         }
-        
+
         body.dark-mode {
             background-color: #0f172a;
         }
-        
+
         /* Sidebar Styles */
         .sidebar {
             width: var(--sidebar-width);
@@ -380,35 +370,35 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             display: flex;
             flex-direction: column;
         }
-        
+
         body.dark-mode .sidebar {
             background: linear-gradient(180deg, var(--sidebar-bg) 0%, #121826 100%);
         }
-        
+
         .sidebar-header {
             padding: 25px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .sidebar-header h2 {
             font-weight: 700;
             font-size: 1.8rem;
             margin-bottom: 5px;
             letter-spacing: 1px;
         }
-        
+
         .sidebar-header p {
             font-size: 0.9rem;
             opacity: 0.8;
         }
-        
+
         .user-info {
             padding: 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         }
-        
+
         .user-avatar {
             width: 80px;
             height: 80px;
@@ -424,13 +414,13 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
             overflow: hidden;
         }
-        
+
         .avatar-image {
             width: 100%;
             height: 100%;
             object-fit: cover;
         }
-        
+
         .avatar-initials {
             width: 100%;
             height: 100%;
@@ -442,36 +432,36 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             font-size: 2rem;
             font-weight: bold;
         }
-        
+
         .user-info h4 {
             font-weight: 600;
             margin-bottom: 5px;
             color: white;
         }
-        
+
         .user-info p {
             font-size: 0.9rem;
             opacity: 0.8;
             font-style: italic;
             color: white;
         }
-        
+
         .sidebar-nav {
             padding: 20px 0;
             flex: 1;
             display: flex;
             flex-direction: column;
         }
-        
+
         .nav-main {
             flex: 1;
         }
-        
+
         .nav-item {
             padding: 0 15px;
             margin-bottom: 5px;
         }
-        
+
         .nav-link {
             display: flex;
             align-items: center;
@@ -482,31 +472,31 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             transition: var(--transition);
             font-weight: 500;
         }
-        
+
         .nav-link:hover, .nav-link.active {
             background-color: rgba(255, 255, 255, 0.1);
             color: white;
             transform: translateX(5px);
         }
-        
+
         .nav-link i {
             margin-right: 12px;
             font-size: 1.1rem;
             width: 24px;
             text-align: center;
         }
-        
+
         .sidebar-divider {
             height: 1px;
             background: rgba(255, 255, 255, 0.1);
             margin: 15px 0;
         }
-        
+
         .sidebar-footer {
             padding: 20px;
             width: 100%;
         }
-        
+
         /* Status indicators */
         .status-indicator {
             display: inline-block;
@@ -515,15 +505,15 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             border-radius: 50%;
             margin-right: 5px;
         }
-        
+
         .status-online {
             background-color: #28a745;
         }
-        
+
         .status-offline {
             background-color: #dc3545;
         }
-        
+
         .driver-status {
             display: flex;
             align-items: center;
@@ -531,7 +521,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             font-size: 0.9rem;
             color: white;
         }
-        
+
         /* Main Content */
         .main-content {
             margin-left: var(--sidebar-width);
@@ -539,7 +529,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding: 30px;
             transition: var(--transition);
         }
-        
+
         /* Notification Button */
         .notification-btn {
             position: absolute;
@@ -558,18 +548,18 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             transition: var(--transition);
             z-index: 100;
         }
-        
+
         body.dark-mode .notification-btn {
             background: var(--card-bg);
             color: var(--primary-light);
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
         }
-        
+
         .notification-btn:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
         }
-        
+
         .notification-badge {
             position: absolute;
             top: 5px;
@@ -585,7 +575,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             justify-content: center;
             font-weight: bold;
         }
-        
+
         /* Notification Panel */
         .notification-panel {
             position: absolute;
@@ -602,17 +592,17 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             overflow: hidden;
             border: 1px solid #e2e8f0;
         }
-        
+
         body.dark-mode .notification-panel {
             background: var(--card-bg);
             border-color: var(--gray);
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
         }
-        
+
         .notification-panel.active {
             display: flex;
         }
-        
+
         .notification-header {
             padding: 20px;
             border-bottom: 1px solid #e2e8f0;
@@ -622,23 +612,23 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
             color: white;
         }
-        
+
         body.dark-mode .notification-header {
             background: linear-gradient(135deg, var(--sidebar-bg) 0%, #121826 100%);
             border-color: var(--gray);
         }
-        
+
         .notification-header h3 {
             font-size: 18px;
             font-weight: 600;
             margin: 0;
         }
-        
+
         .notification-actions {
             display: flex;
             gap: 10px;
         }
-        
+
         .notification-action-btn {
             background: rgba(255, 255, 255, 0.2);
             border: none;
@@ -653,18 +643,18 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .notification-action-btn:hover {
             background: rgba(255, 255, 255, 0.3);
             transform: scale(1.1);
         }
-        
+
         .notification-list {
             flex: 1;
             overflow-y: auto;
             max-height: 350px;
         }
-        
+
         .notification-item {
             padding: 15px 20px;
             border-bottom: 1px solid #f1f5f9;
@@ -674,27 +664,27 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             cursor: pointer;
             position: relative;
         }
-        
+
         body.dark-mode .notification-item {
             border-color: var(--gray);
         }
-        
+
         .notification-item:hover {
             background: #f8fafc;
         }
-        
+
         body.dark-mode .notification-item:hover {
             background: rgba(255, 255, 255, 0.05);
         }
-        
+
         .notification-item.unread {
             background: rgba(59, 130, 246, 0.05);
         }
-        
+
         body.dark-mode .notification-item.unread {
             background: rgba(59, 130, 246, 0.1);
         }
-        
+
         .notification-item.unread::before {
             content: "";
             position: absolute;
@@ -704,7 +694,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             width: 4px;
             background: var(--primary);
         }
-        
+
         .notification-icon {
             width: 40px;
             height: 40px;
@@ -714,54 +704,54 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             justify-content: center;
             flex-shrink: 0;
         }
-        
+
         .notification-icon.info { background: rgba(59, 130, 246, 0.15); color: var(--primary); }
         .notification-icon.success { background: rgba(16, 185, 129, 0.15); color: #10b981; }
         .notification-icon.warning { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
         .notification-icon.danger { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-        
+
         body.dark-mode .notification-icon.info { background: rgba(59, 130, 246, 0.25); }
         body.dark-mode .notification-icon.success { background: rgba(16, 185, 129, 0.25); }
         body.dark-mode .notification-icon.warning { background: rgba(245, 158, 11, 0.25); }
         body.dark-mode .notification-icon.danger { background: rgba(239, 68, 68, 0.25); }
-        
+
         .notification-content {
             flex: 1;
         }
-        
+
         .notification-title {
             font-weight: 600;
             color: var(--dark);
             margin-bottom: 4px;
             font-size: 14px;
         }
-        
+
         body.dark-mode .notification-title {
             color: var(--text-dark);
         }
-        
+
         .notification-message {
             color: var(--text-light);
             font-size: 13px;
             line-height: 1.4;
         }
-        
+
         .notification-time {
             font-size: 11px;
             color: var(--text-light);
             margin-top: 4px;
         }
-        
+
         .notification-footer {
             padding: 15px 20px;
             border-top: 1px solid #e2e8f0;
             text-align: center;
         }
-        
+
         body.dark-mode .notification-footer {
             border-color: var(--gray);
         }
-        
+
         .view-all-btn {
             color: var(--primary);
             text-decoration: none;
@@ -769,23 +759,23 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             font-size: 14px;
             transition: var(--transition);
         }
-        
+
         .view-all-btn:hover {
             color: var(--primary-dark);
         }
-        
+
         .no-notifications {
             padding: 40px 20px;
             text-align: center;
             color: var(--text-light);
         }
-        
+
         .no-notifications i {
             font-size: 48px;
             margin-bottom: 15px;
             opacity: 0.5;
         }
-        
+
         /* Enhanced Page Header */
         .page-header {
             background: linear-gradient(120deg, var(--primary) 0%, var(--primary-dark) 100%);
@@ -797,12 +787,12 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             position: relative;
             overflow: hidden;
         }
-        
+
         body.dark-mode .page-header {
             background: linear-gradient(120deg, var(--sidebar-bg) 0%, #121826 100%);
             box-shadow: 0 10px 20px rgba(0, 0, 0, 0.3);
         }
-        
+
         .page-header::before {
             content: "";
             position: absolute;
@@ -813,7 +803,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header::after {
             content: "";
             position: absolute;
@@ -824,7 +814,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 50%;
         }
-        
+
         .page-header h1 {
             font-weight: 800;
             font-size: 2.5rem;
@@ -833,7 +823,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             z-index: 1;
             text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
         }
-        
+
         .page-header p {
             font-size: 1.2rem;
             opacity: 0.9;
@@ -843,7 +833,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             max-width: 600px;
             color: white;
         }
-        
+
         .welcome-badge {
             display: inline-flex;
             align-items: center;
@@ -855,12 +845,12 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             backdrop-filter: blur(4px);
             color: white;
         }
-        
+
         .welcome-badge i {
             margin-right: 6px;
             color: white;
         }
-        
+
         /* Alert Styles */
         .alert {
             border-radius: var(--element-radius);
@@ -868,32 +858,32 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding: 15px 20px;
             margin-bottom: 20px;
         }
-        
+
         .alert-success {
             background-color: #d4edda;
             color: #155724;
         }
-        
+
         body.dark-mode .alert-success {
             background-color: rgba(21, 87, 36, 0.3);
             color: #d1e7dd;
         }
-        
+
         .alert-danger {
             background-color: #f8d7da;
             color: #721c24;
         }
-        
+
         body.dark-mode .alert-danger {
             background-color: rgba(114, 28, 36, 0.3);
             color: #f8d7da;
         }
-        
+
         /* Settings specific styles */
         .settings-section {
             margin-bottom: 30px;
         }
-        
+
         .settings-section-title {
             font-size: 1.4rem;
             font-weight: 600;
@@ -902,17 +892,17 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding-bottom: 10px;
             border-bottom: 2px solid var(--primary-light);
         }
-        
+
         .form-group {
             margin-bottom: 20px;
         }
-        
+
         .form-label {
             font-weight: 500;
             margin-bottom: 8px;
             color: var(--text-dark);
         }
-        
+
         .form-control {
             border-radius: var(--element-radius);
             padding: 12px 15px;
@@ -921,22 +911,22 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             background: white;
             color: var(--text-dark);
         }
-        
+
         body.dark-mode .form-control {
             background: var(--light);
             border-color: var(--gray);
             color: var(--text-dark);
         }
-        
+
         .form-control:focus {
             border-color: var(--primary);
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.15);
         }
-        
+
         body.dark-mode .form-control:focus {
             box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.3);
         }
-        
+
         .settings-card {
             background: white;
             border-radius: var(--card-radius);
@@ -945,20 +935,20 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             margin-bottom: 25px;
             transition: var(--transition);
         }
-        
+
         body.dark-mode .settings-card {
             background: var(--card-bg);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
         }
-        
+
         .settings-card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
         }
-        
+
         body.dark-mode .settings-card:hover {
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
         }
-        
+
         /* Toggle Switch */
         .setting-toggle {
             position: relative;
@@ -967,13 +957,13 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             height: 30px;
             flex-shrink: 0;
         }
-        
+
         .setting-toggle input {
             opacity: 0;
             width: 0;
             height: 0;
         }
-        
+
         .toggle-slider {
             position: absolute;
             cursor: pointer;
@@ -985,7 +975,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             transition: var(--transition);
             border-radius: 34px;
         }
-        
+
         .toggle-slider:before {
             position: absolute;
             content: "";
@@ -997,15 +987,15 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             transition: var(--transition);
             border-radius: 50%;
         }
-        
+
         .setting-toggle input:checked + .toggle-slider {
             background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
         }
-        
+
         .setting-toggle input:checked + .toggle-slider:before {
             transform: translateX(30px);
         }
-        
+
         /* Simple Setting Items */
         .setting-item {
             display: flex;
@@ -1014,30 +1004,30 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             padding: 15px 0;
             border-bottom: 1px solid rgba(0, 0, 0, 0.05);
         }
-        
+
         body.dark-mode .setting-item {
             border-bottom: 1px solid rgba(255, 255, 255, 0.05);
         }
-        
+
         .setting-item:last-child {
             border-bottom: none;
         }
-        
+
         .setting-label {
             flex: 1;
         }
-        
+
         .setting-name {
             font-weight: 500;
             color: var(--text-dark);
             margin-bottom: 3px;
         }
-        
+
         .setting-desc {
             font-size: 13px;
             color: var(--text-light);
         }
-        
+
         /* Button Styles */
         .btn-primary {
             background-color: var(--primary);
@@ -1050,13 +1040,13 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             cursor: pointer;
             transition: var(--transition);
         }
-        
+
         .btn-primary:hover {
             background-color: var(--primary-dark);
             transform: translateY(-2px);
             box-shadow: 0 4px 8px rgba(66, 133, 244, 0.3);
         }
-        
+
         /* Simple Security Form */
         .simple-form {
             background: white;
@@ -1065,12 +1055,12 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.05);
             margin-bottom: 25px;
         }
-        
+
         body.dark-mode .simple-form {
             background: var(--card-bg);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
         }
-        
+
         .form-title {
             font-size: 1.4rem;
             font-weight: 600;
@@ -1081,55 +1071,55 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             display: flex;
             align-items: center;
         }
-        
+
         .form-title i {
             margin-right: 10px;
             color: var(--primary);
         }
-        
+
         .simple-form .form-group {
             margin-bottom: 20px;
         }
-        
+
         /* Simple Layout */
         .setting-category {
             margin-bottom: 30px;
         }
-        
+
         .category-title {
             display: flex;
             align-items: center;
             margin-bottom: 15px;
             color: var(--text-dark);
         }
-        
+
         .category-title i {
             margin-right: 10px;
             color: var(--primary);
             font-size: 1.2rem;
         }
-        
+
         /* Responsive */
         @media (max-width: 992px) {
             .sidebar {
                 margin-left: -280px;
                 transition: var(--transition);
             }
-            
+
             .sidebar.active {
                 margin-left: 0;
             }
-            
+
             .main-content {
                 width: 100%;
                 margin-left: 0;
             }
-            
+
             .main-content.active {
                 margin-left: var(--sidebar-width);
                 width: calc(100% - var(--sidebar-width));
             }
-            
+
             #sidebarToggle {
                 display: block;
                 position: fixed;
@@ -1144,44 +1134,44 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
                 transition: var(--transition);
             }
-            
+
             #sidebarToggle:hover {
                 background: var(--primary-dark);
             }
-            
+
             /* Notification Panel Responsive */
             .notification-panel {
                 width: 350px;
                 right: 20px;
             }
         }
-        
+
         @media (max-width: 768px) {
             .notification-panel {
                 width: 300px;
                 right: 10px;
                 top: 80px;
             }
-            
+
             .page-header {
                 padding: 20px;
                 text-align: center;
             }
-            
+
             .page-header h1 {
                 font-size: 2rem;
             }
-            
+
             .page-header p {
                 font-size: 1rem;
             }
-            
+
             .page-header::before,
             .page-header::after {
                 display: none;
             }
         }
-        
+
         @media (min-width: 993px) {
             #sidebarToggle {
                 display: none;
@@ -1196,7 +1186,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             <h2>GoRide</h2>
             <p>Driver Dashboard</p>
         </div>
-        
+
         <div class="user-info">
             <div class="user-avatar">
                 <?php if (!empty($driver['profile_picture'])): ?>
@@ -1215,7 +1205,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <?php echo $online_status ? 'Online' : 'Offline'; ?>
             </div>
         </div>
-        
+
         <div class="sidebar-nav">
             <div class="nav-main">
                 <div class="nav-item">
@@ -1244,9 +1234,9 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     </a>
                 </div>
             </div>
-            
+
             <div class="sidebar-divider"></div>
-            
+
             <div class="nav-item">
                 <a href="settings.php" class="nav-link active">
                     <i class="fas fa-cog"></i> Settings
@@ -1257,7 +1247,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     <i class="fas fa-sign-out-alt"></i> Logout
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <p class="text-center" style="font-size: 0.8rem; opacity: 0.7;">GoRide &copy; 2025</p>
             </div>
@@ -1269,7 +1259,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
         <button id="sidebarToggle" class="btn btn-primary">
             <i class="fas fa-bars"></i>
         </button>
-        
+
         <!-- Notification Button -->
         <div class="notification-btn" id="notificationBtn">
             <i class="fas fa-bell"></i>
@@ -1277,7 +1267,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <div class="notification-badge"><?php echo $unread_notifications_count; ?></div>
             <?php endif; ?>
         </div>
-        
+
         <!-- Notification Panel -->
         <div class="notification-panel" id="notificationPanel">
             <div class="notification-header">
@@ -1295,7 +1285,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     </form>
                 </div>
             </div>
-            
+
             <div class="notification-list">
                 <?php if (count($recent_notifications) > 0): ?>
                     <?php foreach ($recent_notifications as $notification): ?>
@@ -1326,7 +1316,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                                     $created = strtotime($notification['created_at']);
                                     $now = time();
                                     $diff = $now - $created;
-                                    
+
                                     if ($diff < 60) {
                                         $time_ago = 'Just now';
                                     } elseif ($diff < 3600) {
@@ -1358,12 +1348,12 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     </div>
                 <?php endif; ?>
             </div>
-            
+
             <div class="notification-footer">
                 <a href="report.php" class="view-all-btn">View Driver Reports</a>
             </div>
         </div>
-        
+
         <!-- Enhanced Page Header -->
         <div class="page-header">
             <h1>Driver Settings</h1>
@@ -1372,7 +1362,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <i class="fas fa-user-shield"></i> Driver Account
             </div>
         </div>
-        
+
         <!-- Success/Error Messages -->
         <?php if (!empty($success_message)): ?>
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -1380,14 +1370,14 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <?php if (!empty($error_message)): ?>
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <i class="fas fa-exclamation-triangle me-2"></i> <?php echo $error_message; ?>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
-        
+
         <!-- Simple Security Settings -->
         <div class="simple-form">
             <h3 class="form-title">
@@ -1399,30 +1389,30 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     <label class="form-label">Current Password</label>
                     <input type="password" class="form-control" name="current_password" required placeholder="Enter your current password">
                 </div>
-                
+
                 <div class="form-group">
                     <label class="form-label">New Password</label>
                     <input type="password" class="form-control" name="new_password" required placeholder="Enter your new password">
                 </div>
-                
+
                 <div class="form-group">
                     <label class="form-label">Confirm New Password</label>
                     <input type="password" class="form-control" name="confirm_password" required placeholder="Confirm your new password">
                 </div>
-                
+
                 <button type="submit" name="update_password" class="btn-primary">
                     <i class="fas fa-key me-2"></i> Change Password
                 </button>
             </form>
         </div>
-        
+
         <!-- Preferences Section -->
         <div class="settings-card">
             <h3 class="settings-section-title">
                 <i class="fas fa-sliders-h me-2" style="color: #ff9f43;"></i>
                 Preferences
             </h3>
-            
+
             <form method="POST" action="" id="preferencesForm">
                 <!-- Appearance Settings -->
                 <div class="setting-category">
@@ -1441,7 +1431,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         </label>
                     </div>
                 </div>
-                
+
                 <!-- Notification Settings -->
                 <div class="setting-category">
                     <h5 class="category-title">
@@ -1479,7 +1469,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         </label>
                     </div>
                 </div>
-                
+
                 <!-- Ride Settings -->
                 <div class="setting-category">
                     <h5 class="category-title">
@@ -1507,7 +1497,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         </label>
                     </div>
                 </div>
-                
+
                 <!-- Privacy Settings -->
                 <div class="setting-category">
                     <h5 class="category-title">
@@ -1525,7 +1515,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         </label>
                     </div>
                 </div>
-                
+
                 <!-- Language & Region -->
                 <div class="setting-category">
                     <h5 class="category-title">
@@ -1557,7 +1547,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                         </div>
                     </div>
                 </div>
-                
+
                 <div class="mt-4">
                     <button type="submit" name="update_preferences" class="btn-primary">
                         <i class="fas fa-save me-2"></i> Save Preferences
@@ -1594,7 +1584,7 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
             $('#sidebarToggle').on('click', function() {
                 $('.sidebar, .main-content').toggleClass('active');
             });
-            
+
             // Close sidebar when clicking outside on mobile
             $(document).on('click', function(event) {
                 if ($(window).width() < 993) {
@@ -1603,16 +1593,16 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     }
                 }
             });
-            
+
             // Form submission handling with loading states
             $('form').on('submit', function() {
                 const submitBtn = $(this).find('button[type="submit"]');
                 const originalText = submitBtn.text();
-                
+
                 // Show saving state
                 submitBtn.html('<i class="fas fa-spinner fa-spin"></i> Saving...');
                 submitBtn.prop('disabled', true);
-                
+
                 // Re-enable button after 3 seconds if still disabled (in case of error)
                 setTimeout(function() {
                     if (submitBtn.prop('disabled')) {
@@ -1621,22 +1611,22 @@ if (!empty($driver['fname']) || !empty($driver['lname'])) {
                     }
                 }, 3000);
             });
-            
+
             // Auto-dismiss alerts after 5 seconds
             setTimeout(function() {
                 $('.alert').alert('close');
             }, 5000);
-            
+
             // Dark mode toggle effect
             $('input[name="dark_mode"]').on('change', function() {
                 const isDark = $(this).is(':checked');
                 $('body').toggleClass('dark-mode', isDark);
-                
+
                 // Update database via form submission
                 $('#preferencesForm').submit();
             });
         });
-        
+
         // Notification Panel Toggle
         const notificationBtn = document.getElementById('notificationBtn');
         const notificationPanel = document.getElementById('notificationPanel');

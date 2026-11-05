@@ -1,37 +1,19 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/bootstrap.php';
+require_admin();
 
-// Database configuration
-define('DB_HOST', '127.0.0.1');
-define('DB_NAME', 'goride');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-
-try {
-    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME, DB_USER, DB_PASS);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
-}
-
-// Function to get admin data
-function getAdminData($pdo, $admin_id) {
-    $stmt = $pdo->prepare("SELECT * FROM admins WHERE admin_id = ?");
-    $stmt->execute([$admin_id]);
-    return $stmt->fetch(PDO::FETCH_ASSOC);
-}
-
+$pdo = db();
 // Function to get driver details with ride history
 function getDriverDetails($pdo, $driver_id) {
     // Get driver basic info
     $stmt = $pdo->prepare("SELECT * FROM drivers WHERE driver_id = ?");
     $stmt->execute([$driver_id]);
     $driver = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$driver) {
         return null;
     }
-    
+
     // Get ride history
     $stmt = $pdo->prepare("
         SELECT 
@@ -47,7 +29,7 @@ function getDriverDetails($pdo, $driver_id) {
     ");
     $stmt->execute([$driver_id]);
     $ride_history = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Get driver statistics
     $stmt = $pdo->prepare("
         SELECT 
@@ -61,20 +43,13 @@ function getDriverDetails($pdo, $driver_id) {
     ");
     $stmt->execute([$driver_id]);
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     return [
         'driver' => $driver,
         'ride_history' => $ride_history,
         'stats' => $stats
     ];
 }
-
-// Check if admin is logged in
-if (!isset($_SESSION['admin_id']) || !isset($_SESSION['admin_name'])) {
-    header("Location: index.php");
-    exit();
-}
-
 $admin = getAdminData($pdo, $_SESSION['admin_id']);
 
 // Notification System
@@ -98,7 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: drivers.php");
         exit();
     }
-    
+
     if (isset($_POST['mark_as_read'])) {
         $notification_id = $_POST['notification_id'];
         $stmt = $pdo->prepare("UPDATE admin_notifications SET is_read = 1 WHERE id = ?");
@@ -106,53 +81,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: drivers.php");
         exit();
     }
-    
+
     if (isset($_POST['clear_all_notifications'])) {
         $stmt = $pdo->prepare("DELETE FROM admin_notifications");
         $stmt->execute();
         header("Location: drivers.php");
         exit();
     }
-    
+
     // Handle driver restriction
     if (isset($_POST['restrict_driver'])) {
         $driver_id = $_POST['driver_id'];
         $restriction_reason = $_POST['restriction_reason'];
         $restriction_duration = $_POST['restriction_duration'];
-        
+
         // Calculate restriction end date
         $restriction_start = date('Y-m-d H:i:s');
         $restriction_end = date('Y-m-d H:i:s', strtotime("+$restriction_duration days"));
-        
+
         // Update driver table
         $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 1, restriction_reason = ?, restriction_start = ?, restriction_end = ?, restricted_by_admin = ? WHERE driver_id = ?");
         $stmt->execute([$restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id'], $driver_id]);
-        
+
         // Add to restriction history
         $stmt = $pdo->prepare("INSERT INTO user_restrictions (user_id, user_type, restriction_reason, restriction_start, restriction_end, restricted_by_admin) VALUES (?, 'driver', ?, ?, ?, ?)");
         $stmt->execute([$driver_id, $restriction_reason, $restriction_start, $restriction_end, $_SESSION['admin_id']]);
-        
+
         // Create notification
         $driver_name = $_POST['driver_name'];
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'warning', NOW())");
         $stmt->execute(["Driver Restricted", "Driver $driver_name has been restricted until " . date('M j, Y', strtotime($restriction_end))]);
-        
+
         $success_message = "Driver restricted successfully until " . date('M j, Y g:i A', strtotime($restriction_end));
     }
-    
+
     // Handle driver unrestriction
     if (isset($_POST['unrestrict_driver'])) {
         $driver_id = $_POST['driver_id'];
-        
+
         // Update driver table
         $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE driver_id = ?");
         $stmt->execute([$driver_id]);
-        
+
         // Create notification
         $driver_name = $_POST['driver_name'];
         $stmt = $pdo->prepare("INSERT INTO admin_notifications (title, message, type, created_at) VALUES (?, ?, 'success', NOW())");
         $stmt->execute(["Driver Unrestricted", "Driver $driver_name has been unrestricted and can now access their account"]);
-        
+
         $success_message = "Driver restriction removed successfully";
     }
 }
@@ -161,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 if (isset($_GET['action']) && isset($_GET['id'])) {
     $driver_id = $_GET['id'];
     $action = $_GET['action'];
-    
+
     if ($action === 'delete') {
         $stmt = $pdo->prepare("DELETE FROM drivers WHERE driver_id = ?");
         $stmt->execute([$driver_id]);
@@ -175,7 +150,7 @@ if (isset($_GET['action']) && isset($_GET['id'])) {
         $stmt->execute([$driver_id]);
         $message = "Driver availability status updated successfully";
     }
-    
+
     // Redirect back to the same page to prevent form resubmission
     header("Location: drivers.php");
     exit();
@@ -205,21 +180,21 @@ try {
         ORDER BY d.created_at DESC
     ");
     $drivers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     // Check if restriction has expired for each driver
     foreach ($drivers as &$driver) {
         if ($driver['is_restricted'] && $driver['restriction_end'] && strtotime($driver['restriction_end']) < time()) {
             // Auto-remove expired restriction
             $stmt = $pdo->prepare("UPDATE drivers SET is_restricted = 0, restriction_reason = NULL, restriction_start = NULL, restriction_end = NULL, restricted_by_admin = NULL WHERE driver_id = ?");
             $stmt->execute([$driver['driver_id']]);
-            
+
             $driver['is_restricted'] = 0;
             $driver['restriction_reason'] = null;
             $driver['restriction_end'] = null;
         }
     }
     unset($driver);
-    
+
 } catch (PDOException $e) {
     die("Error loading drivers: " . $e->getMessage());
 }
@@ -250,7 +225,7 @@ try {
     ");
     $total_revenue_result = $stmt->fetch(PDO::FETCH_ASSOC);
     $total_revenue = $total_revenue_result['total_revenue'];
-    
+
 } catch (PDOException $e) {
     $total_drivers = $online_drivers = $available_drivers = $restricted_drivers = $total_revenue = 0;
     error_log("Error loading statistics: " . $e->getMessage());
@@ -1247,16 +1222,16 @@ try {
             .stats-container {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             .driver-profile {
                 flex-direction: column;
                 text-align: center;
             }
-            
+
             .profile-stats {
                 grid-template-columns: repeat(2, 1fr);
             }
-            
+
             .notification-panel {
                 width: 350px;
                 right: -50px;
@@ -1267,55 +1242,55 @@ try {
             .dashboard-container {
                 flex-direction: column;
             }
-            
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 position: relative;
             }
-            
+
             .main-content {
                 margin-left: 0;
                 width: 100%;
                 height: auto;
                 overflow-y: visible;
             }
-            
+
             .stats-container {
                 grid-template-columns: 1fr;
             }
-            
+
             .main-content {
                 padding: 20px;
             }
-            
+
             .table-header {
                 flex-direction: column;
                 gap: 15px;
                 align-items: stretch;
             }
-            
+
             .search-box {
                 width: 100%;
             }
-            
+
             .modal-content {
                 width: 95%;
                 margin: 5% auto;
             }
-            
+
             .profile-stats {
                 grid-template-columns: 1fr;
             }
-            
+
             .info-grid {
                 grid-template-columns: 1fr;
             }
-            
+
             .ride-details {
                 grid-template-columns: 1fr;
             }
-            
+
             .notification-panel {
                 width: 300px;
                 right: -80px;
@@ -1331,7 +1306,7 @@ try {
                 <img src="../assets/images/goride (2).png" alt="GoRide Logo" style="height: 70px; width: auto;">
                 <p>Admin Panel</p>
             </div>
-            
+
             <div class="sidebar-menu">
                 <a href="dashboard.php" class="menu-item">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
@@ -1352,7 +1327,7 @@ try {
                     <i class="fas fa-cog"></i> Settings
                 </a>
             </div>
-            
+
             <div class="sidebar-footer">
                 <div class="admin-profile">
                     <div class="admin-avatar">
@@ -1368,7 +1343,7 @@ try {
                 </a>
             </div>
         </div>
-        
+
         <!-- Main Content -->
         <div class="main-content">
             <div class="header">
@@ -1377,7 +1352,7 @@ try {
                     <div class="notification-btn" id="notificationBtn">
                         <i class="fas fa-bell"></i>
                     </div>
-                    
+
                     <!-- Notification Panel -->
                     <div class="notification-panel" id="notificationPanel">
                         <div class="notification-header">
@@ -1395,7 +1370,7 @@ try {
                                 </form>
                             </div>
                         </div>
-                        
+
                         <div class="notification-list">
                             <?php if (count($recent_notifications) > 0): ?>
                                 <?php foreach ($recent_notifications as $notification): ?>
@@ -1426,7 +1401,7 @@ try {
                                                 $created = strtotime($notification['created_at']);
                                                 $now = time();
                                                 $diff = $now - $created;
-                                                
+
                                                 if ($diff < 60) {
                                                     $time_ago = 'Just now';
                                                 } elseif ($diff < 3600) {
@@ -1458,27 +1433,27 @@ try {
                                 </div>
                             <?php endif; ?>
                         </div>
-                        
+
                         <div class="notification-footer">
                             <a href="#" class="view-all-btn">View All Notifications</a>
                         </div>
                     </div>
                 </div>
             </div>
-            
+
             <!-- Messages -->
             <?php if (isset($success_message)): ?>
                 <div class="alert alert-success">
                     <i class="fas fa-check-circle"></i> <?php echo $success_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <?php if (isset($error_message)): ?>
                 <div class="alert alert-error">
                     <i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?>
                 </div>
             <?php endif; ?>
-            
+
             <!-- Stats Cards -->
             <div class="stats-container">
                 <div class="stat-card">
@@ -1490,7 +1465,7 @@ try {
                         <p>Total Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon online-drivers">
                         <i class="fas fa-signal"></i>
@@ -1500,7 +1475,7 @@ try {
                         <p>Online Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon available-drivers">
                         <i class="fas fa-car"></i>
@@ -1510,7 +1485,7 @@ try {
                         <p>Available Drivers</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon revenue">
                         <i class="fas fa-money-bill-wave"></i>
@@ -1520,7 +1495,7 @@ try {
                         <p>Total Revenue</p>
                     </div>
                 </div>
-                
+
                 <div class="stat-card">
                     <div class="stat-icon restricted">
                         <i class="fas fa-user-slash"></i>
@@ -1531,7 +1506,7 @@ try {
                     </div>
                 </div>
             </div>
-            
+
             <!-- Drivers Table -->
             <div class="table-container">
                 <div class="table-header">
@@ -1541,7 +1516,7 @@ try {
                         <input type="text" id="searchInput" placeholder="Search drivers...">
                     </div>
                 </div>
-                
+
                 <table>
                     <thead>
                         <tr>
@@ -1628,7 +1603,7 @@ try {
                                             <i class="fas fa-ban"></i> Restrict
                                         </button>
                                     <?php endif; ?>
-                                    
+
                                     <button class="btn btn-online" 
                                             onclick="toggleOnlineStatus(<?php echo $driver['driver_id']; ?>)"
                                             title="Toggle Online Status">
@@ -1697,16 +1672,16 @@ try {
                         <li>A restriction modal will appear when they try to login</li>
                     </ul>
                 </div>
-                
+
                 <form method="POST" id="restrictForm">
                     <input type="hidden" name="driver_id" id="restrict_driver_id">
                     <input type="hidden" name="driver_name" id="restrict_driver_name">
-                    
+
                     <div class="form-group">
                         <label for="restriction_reason">Restriction Reason *</label>
                         <textarea id="restriction_reason" name="restriction_reason" class="form-control" placeholder="Enter reason for restricting this driver..." required></textarea>
                     </div>
-                    
+
                     <div class="form-group">
                         <label for="restriction_duration">Restriction Duration *</label>
                         <select id="restriction_duration" name="restriction_duration" class="form-control" required>
@@ -1720,7 +1695,7 @@ try {
                             <option value="365">Permanent (1 Year)</option>
                         </select>
                     </div>
-                    
+
                     <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 25px;">
                         <button type="button" class="btn" onclick="closeRestrictModal()" style="background: var(--gray-light); color: var(--gray);">
                             Cancel
@@ -1777,11 +1752,11 @@ try {
         function viewDriverDetails(driverId) {
             const modal = document.getElementById('driverModal');
             const modalBody = document.getElementById('modalBody');
-            
+
             // Show loading state
             modalBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading driver details...</div>';
             modal.style.display = 'block';
-            
+
             // Fetch driver details via AJAX
             fetch('drivers.php', {
                 method: 'POST',
@@ -1796,7 +1771,7 @@ try {
                     modalBody.innerHTML = `<div class="error">Error: ${data.error}</div>`;
                     return;
                 }
-                
+
                 displayDriverDetails(data);
             })
             .catch(error => {
@@ -1809,16 +1784,16 @@ try {
             const driver = data.driver;
             const stats = data.stats;
             const rideHistory = data.ride_history;
-            
+
             const modalBody = document.getElementById('modalBody');
-            
+
             // Format dates
             const formatDate = (dateString) => {
                 if (!dateString) return 'N/A';
                 const date = new Date(dateString);
                 return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
             };
-            
+
             // Get status badge class
             const getStatusClass = (status) => {
                 switch(status) {
@@ -1829,7 +1804,7 @@ try {
                     default: return 'status-pending';
                 }
             };
-            
+
             modalBody.innerHTML = `
                 <div class="driver-profile">
                     <div class="profile-avatar">
@@ -1841,7 +1816,7 @@ try {
                         <p><strong>Email:</strong> ${driver.email}</p>
                         <p><strong>Phone:</strong> ${driver.phone || 'N/A'}</p>
                         <p><strong>Rating:</strong> <span class="rating"><i class="fas fa-star"></i> ${parseFloat(driver.rating).toFixed(1)}</span></p>
-                        
+
                         <div class="profile-stats">
                             <div class="profile-stat">
                                 <h4>${stats.total_rides || 0}</h4>
@@ -1862,7 +1837,7 @@ try {
                         </div>
                     </div>
                 </div>
-                
+
                 <div class="info-grid">
                     <div class="info-card">
                         <h4>License Information</h4>
@@ -1885,7 +1860,7 @@ try {
                         <p><strong>Last Updated:</strong> ${formatDate(driver.updated_at)}</p>
                     </div>
                 </div>
-                
+
                 <h3 class="section-title">Ride History</h3>
                 <div class="ride-history">
                     ${rideHistory.length > 0 ? 
@@ -1927,7 +1902,7 @@ try {
             document.getElementById('restrict_driver_id').value = driverId;
             document.getElementById('restrict_driver_name').value = driverName;
             document.getElementById('restrictModal').style.display = 'block';
-            
+
             // Update modal header to show which driver is being restricted
             document.querySelector('#restrictModal .modal-header h2').textContent = `Restrict Driver: ${driverName}`;
         }
@@ -1941,7 +1916,7 @@ try {
         window.onclick = function(event) {
             const driverModal = document.getElementById('driverModal');
             const restrictModal = document.getElementById('restrictModal');
-            
+
             if (event.target === driverModal) {
                 closeModal();
             }
@@ -1954,7 +1929,7 @@ try {
         document.getElementById('searchInput').addEventListener('input', function(e) {
             const searchTerm = e.target.value.toLowerCase();
             const rows = document.querySelectorAll('tbody tr');
-            
+
             rows.forEach(row => {
                 const text = row.textContent.toLowerCase();
                 row.style.display = text.includes(searchTerm) ? '' : 'none';
